@@ -1,0 +1,6 @@
+{
+  "name": "Sham AI",
+  "description": "تطبيق Sham AI – شام AI: مساعد ذكي متكامل باللغة العربية للمحادثة، الرؤية الذكية للشاشة، المساعد الصوتي، المتصفح، الخرائط، استوديو الوسائط، البرمجة، إدارة الملفات، والأدوات اليومية ووضع التجار.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

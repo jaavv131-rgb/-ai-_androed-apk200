@@ -1,0 +1,403 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_123";
+const BOB_UID = "bob_uid_456";
+const ADMIN_UID = "admin_uid_001";
+const ADMIN_EMAIL = "kkkbkbjbgvvhbh@gmail.com";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated users cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("sham_chats").doc("c1").get());
+  await assertFails(unauthDb.collection("sham_statuses").doc("s1").get());
+  await assertFails(unauthDb.collection("phone_lookup").doc("abc").get());
+  await assertFails(unauthDb.collection("reports").doc("r1").get());
+  await assertFails(unauthDb.collection("support_tickets").doc("t1").get());
+  await assertFails(unauthDb.collection("app_announcements").get());
+});
+
+test("Authenticated owner manages profile, unverified phone, contacts, synced_contacts while PII/forging fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+  const fakePhoneHash = "a".repeat(64);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "أحمد الشامي",
+      email: "ahmad@example.com",
+      phoneCountryCode: "+963",
+      phoneNumber: "+963991234567",
+      phoneVerified: false,
+      hideNotificationPreview: false,
+      fontFamilyKey: "THULUTH",
+      fontScale: 1.0,
+      fontWeightLevel: 400,
+      preferredModel: "SHAM",
+      merchantModeEnabled: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Client cannot forge phoneVerified = true
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      phoneVerified: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Owner contacts & synced_contacts
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("contacts").doc(BOB_UID).set({
+      userId: ALICE_UID,
+      contactUid: BOB_UID,
+      displayName: "بوب",
+      source: "contacts_sync",
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("synced_contacts").doc(fakePhoneHash).set({
+      userId: ALICE_UID,
+      displayName: "بوب",
+      phoneHash: fakePhoneHash,
+      matchedUid: BOB_UID,
+      matchedDisplayName: "بوب",
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot read Alice's synced contacts
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("synced_contacts").doc(fakePhoneHash).get()
+  );
+
+  // chat_directory rejects raw email or phoneNumber PII
+  await assertFails(
+    aliceDb.collection("chat_directory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "أحمد",
+      email: "ahmad@example.com",
+      lastSeenVisibility: "all",
+      photoVisibility: "all",
+      statusVisibility: "all",
+      whoCanMessage: "all",
+      whoCanAddToGroups: "all",
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chat_directory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "أحمد الشامي",
+      displayNameLower: "احمد الشامي",
+      searchTokens: ["اح", "احم", "احمد"],
+      lastSeenVisibility: "all",
+      photoVisibility: "all",
+      statusVisibility: "all",
+      whoCanMessage: "all",
+      whoCanAddToGroups: "all",
+      whoCanFindMe: "all",
+      searchableByName: true,
+      searchableByPhone: true,
+      searchableByEmail: true,
+      updatedAt: ts,
+    })
+  );
+
+  // Bounded query on chat_directory succeeds; unbounded list fails
+  await assertSucceeds(
+    bobDb.collection("chat_directory").where("searchTokens", "array-contains", "احمد").limit(15).get()
+  );
+  await assertFails(bobDb.collection("chat_directory").get());
+
+  // phone_lookup allows exact get, forbids list
+  await assertSucceeds(
+    aliceDb.collection("phone_lookup").doc(fakePhoneHash).set({
+      userId: ALICE_UID,
+      displayName: "أحمد الشامي",
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("phone_lookup").doc(fakePhoneHash).get());
+  await assertFails(bobDb.collection("phone_lookup").get());
+});
+
+test("Sham Chat enforces participant isolation and silent blocking at Firestore level", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 4000);
+  const chatId = "direct_alice_bob";
+
+  await assertSucceeds(
+    aliceDb.collection("sham_chats").doc(chatId).set({
+      chatType: "direct",
+      title: "أحمد و بوب",
+      participantIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID, BOB_UID],
+      directUserA: ALICE_UID,
+      directUserB: BOB_UID,
+      lastMessageText: "مرحباً",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("sham_chats").doc(chatId).collection("messages").doc("m1").set({
+      chatId,
+      senderId: BOB_UID,
+      senderName: "بوب",
+      messageType: "text",
+      text: "أهلاً أحمد",
+      edited: false,
+      deletedForEveryone: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice silently blocks Bob
+  const blockId = `${ALICE_UID}__${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("blocks").doc(blockId).set({
+      blockerUid: ALICE_UID,
+      blockedUid: BOB_UID,
+      blockedName: "بوب",
+      createdAt: ts,
+    })
+  );
+
+  // Blocked user cannot read blocker's block record (silent blocking)
+  await assertFails(bobDb.collection("blocks").doc(blockId).get());
+
+  // Bob can no longer send a message in direct chat once blocked
+  await assertFails(
+    bobDb.collection("sham_chats").doc(chatId).collection("messages").doc("m2").set({
+      chatId,
+      senderId: BOB_UID,
+      senderName: "بوب",
+      messageType: "text",
+      text: "محاولة إرسال بعد الحظر",
+      edited: false,
+      deletedForEveryone: false,
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Statuses except exclusion, viewerNames, Support Tickets, and Admin moderation enforce authorization", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = new Date(Date.now() - 3000);
+  const expires = new Date(Date.now() + 86_400_000);
+
+  // Alice excludes Bob explicitly
+  await assertSucceeds(
+    aliceDb.collection("sham_statuses").doc("st_1").set({
+      ownerId: ALICE_UID,
+      ownerName: "أحمد",
+      statusType: "text",
+      caption: "حالة خاصة",
+      audienceMode: "except",
+      allowedViewerIds: [],
+      excludedViewerIds: [BOB_UID],
+      viewerIds: [],
+      viewerNames: {},
+      expiresAt: expires,
+      createdAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("sham_statuses").doc("st_1").get());
+
+  // Alice files a support ticket; Bob cannot view it; Admin can reply & update status
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("tk_1").set({
+      trackingCode: "SUP-1001",
+      userId: ALICE_UID,
+      userName: "أحمد",
+      category: "technical",
+      subject: "استفسار تقني",
+      description: "أحتاج مساعدة في ربط الحساب",
+      status: "open",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("support_tickets").doc("tk_1").get());
+
+  await assertSucceeds(
+    adminDb.collection("support_tickets").doc("tk_1").update({
+      status: "answered",
+      lastReplyPreview: "تمت معالجة الطلب",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Account management: username uniqueness, duplicate lookup hijack prevention, verified credentials & session epoch", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "ahmad@example.com",
+    email_verified: true,
+    phone_number: "+963991234567",
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const ts = new Date(Date.now() - 4000);
+  const usernameHash = "b".repeat(64);
+  const emailHash = "c".repeat(64);
+  const phoneHash = "d".repeat(64);
+
+  // Alice creates user profile with verified email + verified phone matching token + username + sessionEpoch
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "أحمد الشامي",
+      username: "Ahmad_Sham",
+      usernameLower: "ahmad_sham",
+      email: "ahmad@example.com",
+      emailVerified: true,
+      phoneCountryCode: "+963",
+      phoneNumber: "+963991234567",
+      phoneVerified: true,
+      minSessionEpoch: 1,
+      hideNotificationPreview: false,
+      fontFamilyKey: "THULUTH",
+      fontScale: 1.0,
+      fontWeightLevel: 400,
+      preferredModel: "SHAM",
+      merchantModeEnabled: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice claims username, email, and phone locks
+  await assertSucceeds(
+    aliceDb.collection("username_lookup").doc(usernameHash).set({
+      userId: ALICE_UID,
+      usernameLower: "ahmad_sham",
+      displayName: "أحمد الشامي",
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("email_lookup").doc(emailHash).set({
+      userId: ALICE_UID,
+      displayName: "أحمد الشامي",
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("phone_lookup").doc(phoneHash).set({
+      userId: ALICE_UID,
+      displayName: "أحمد الشامي",
+      updatedAt: ts,
+    })
+  );
+
+  // Bob CANNOT hijack or overwrite Alice's username, email, or phone lookup entries
+  await assertFails(
+    bobDb.collection("username_lookup").doc(usernameHash).set({
+      userId: BOB_UID,
+      usernameLower: "ahmad_sham",
+      displayName: "سارق",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("email_lookup").doc(emailHash).set({
+      userId: BOB_UID,
+      displayName: "سارق",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("phone_lookup").doc(phoneHash).set({
+      userId: BOB_UID,
+      displayName: "سارق",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bobDb.collection("username_lookup").get()); // list disabled
+
+  // Bob cannot modify Alice's user document or forge phoneVerified without token
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      displayName: "مخترق",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      phoneNumber: "+963990000000",
+      phoneVerified: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice can bump minSessionEpoch to sign out other devices
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      minSessionEpoch: 2,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Invalid username characters rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "bad name!",
+      usernameLower: "bad name!",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+

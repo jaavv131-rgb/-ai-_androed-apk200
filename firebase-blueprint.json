@@ -1,0 +1,443 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile (Google Sign-In only) and synced Sham AI preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "username": { "type": "string", "description": "Unique handle (3-30 chars: letters, digits, dot, underscore)" },
+        "usernameLower": { "type": "string", "description": "Normalized lowercase unique handle" },
+        "email": { "type": "string", "description": "Account email (owner private)" },
+        "emailVerified": { "type": "boolean", "description": "Whether account email is verified" },
+        "photoUrl": { "type": "string", "description": "Account photo URL" },
+        "phoneCountryCode": { "type": "string", "description": "Optional country code" },
+        "phoneNumber": { "type": "string", "description": "Optional E.164 phone number" },
+        "phoneVerified": { "type": "boolean", "description": "Whether phone number is verified via Firebase Phone Auth" },
+        "minSessionEpoch": { "type": "integer", "description": "Minimum valid device session epoch; incremented to sign out other devices" },
+        "hideNotificationPreview": { "type": "boolean", "description": "Whether to mask sender/message text in notifications" },
+        "fontFamilyKey": { "type": "string", "description": "Selected Arabic font key" },
+        "fontScale": { "type": "number", "description": "UI font scale factor" },
+        "fontWeightLevel": { "type": "integer", "description": "Font weight 300-800" },
+        "preferredModel": { "type": "string", "description": "Selected Sham model tier" },
+        "merchantModeEnabled": { "type": "boolean", "description": "Whether merchant mode is enabled" },
+        "fcmToken": { "type": "string", "description": "Optional Firebase Cloud Messaging registration token" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "fontFamilyKey", "fontScale", "fontWeightLevel", "preferredModel", "merchantModeEnabled", "createdAt", "updatedAt"]
+    },
+    "UserContact": {
+      "title": "UserContact",
+      "description": "Owner-only saved Sham Chat contact",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "contactUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "source": { "type": "string", "enum": ["search", "contacts_sync", "chat"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "contactUid", "displayName", "source", "createdAt"]
+    },
+    "SyncedContactRecord": {
+      "title": "SyncedContactRecord",
+      "description": "Owner-only hashed device contact sync record (no raw third-party phone numbers)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phoneHash": { "type": "string" },
+        "matchedUid": { "type": "string" },
+        "matchedDisplayName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "phoneHash", "updatedAt"]
+    },
+    "SyncedConversation": {
+      "title": "SyncedConversation",
+      "description": "Cloud-synced AI conversation thread",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "modelTier": { "type": "string" },
+        "lastMessagePreview": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "modelTier", "lastMessagePreview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "SyncedMessage": {
+      "title": "SyncedMessage",
+      "description": "Individual message inside an AI conversation",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "content": { "type": "string" },
+        "modelUsed": { "type": "string" },
+        "hasAttachment": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "content", "modelUsed", "hasAttachment", "createdAt"]
+    },
+    "SyncedNote": {
+      "title": "SyncedNote",
+      "description": "User note synced across devices",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "category", "createdAt", "updatedAt"]
+    },
+    "SyncedMerchantRecord": {
+      "title": "SyncedMerchantRecord",
+      "description": "Synced merchant inventory, sale, debt, supplier, or expense item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordType": { "type": "string", "enum": ["product", "sale", "debt", "supplier", "expense"] },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "quantity": { "type": "integer" },
+        "barcode": { "type": "string" },
+        "category": { "type": "string" },
+        "settled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "recordType", "title", "amount", "quantity", "settled", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized Sham AI administrator role marker",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "email", "role", "createdAt"]
+    },
+    "BannedUserRecord": {
+      "title": "BannedUserRecord",
+      "description": "Admin-enforced account suspension record",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string" },
+        "reason": { "type": "string" },
+        "bannedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "reason", "bannedBy", "createdAt"]
+    },
+    "EmailLookupRecord": {
+      "title": "EmailLookupRecord",
+      "description": "Privacy-preserving SHA-256 email index mapping to Sham Chat UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "updatedAt"]
+    },
+    "PhoneLookupRecord": {
+      "title": "PhoneLookupRecord",
+      "description": "Privacy-preserving SHA-256 E.164 phone index mapping to Sham Chat UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "updatedAt"]
+    },
+    "UsernameLookupRecord": {
+      "title": "UsernameLookupRecord",
+      "description": "SHA-256 lowercase username uniqueness index mapping to Sham AI UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "displayName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "usernameLower", "displayName", "updatedAt"]
+    },
+    "ChatDirectoryProfile": {
+      "title": "ChatDirectoryProfile",
+      "description": "PII-free Sham Chat directory profile, search tokens, avatar, and privacy preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "displayNameLower": { "type": "string" },
+        "searchTokens": { "type": "array", "items": { "type": "string" } },
+        "bio": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarBase64": { "type": "string" },
+        "lastSeenVisibility": { "type": "string", "enum": ["all", "contacts", "nobody"] },
+        "photoVisibility": { "type": "string", "enum": ["all", "contacts", "nobody"] },
+        "statusVisibility": { "type": "string", "enum": ["all", "contacts", "nobody"] },
+        "whoCanMessage": { "type": "string", "enum": ["all", "contacts", "nobody"] },
+        "whoCanAddToGroups": { "type": "string", "enum": ["all", "contacts", "nobody"] },
+        "whoCanFindMe": { "type": "string", "enum": ["all", "contacts", "nobody"] },
+        "searchableByName": { "type": "boolean" },
+        "searchableByPhone": { "type": "boolean" },
+        "searchableByEmail": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "lastSeenVisibility", "photoVisibility", "statusVisibility", "whoCanMessage", "whoCanAddToGroups", "updatedAt"]
+    },
+    "BlockRecord": {
+      "title": "BlockRecord",
+      "description": "Silent block edge stored at blockerUid__blockedUid",
+      "type": "object",
+      "properties": {
+        "blockerUid": { "type": "string" },
+        "blockedUid": { "type": "string" },
+        "blockedName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerUid", "blockedUid", "blockedName", "createdAt"]
+    },
+    "ShamChatThread": {
+      "title": "ShamChatThread",
+      "description": "1-on-1 or group Sham Chat conversation",
+      "type": "object",
+      "properties": {
+        "chatType": { "type": "string", "enum": ["direct", "group"] },
+        "title": { "type": "string" },
+        "participantIds": { "type": "array", "items": { "type": "string" } },
+        "participantNames": { "type": "object" },
+        "adminIds": { "type": "array", "items": { "type": "string" } },
+        "directUserA": { "type": "string" },
+        "directUserB": { "type": "string" },
+        "pinnedBy": { "type": "array", "items": { "type": "string" } },
+        "archivedBy": { "type": "array", "items": { "type": "string" } },
+        "lastMessageText": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatType", "title", "participantIds", "adminIds", "lastMessageText", "createdAt", "updatedAt"]
+    },
+    "ShamChatMessage": {
+      "title": "ShamChatMessage",
+      "description": "Message in a Sham Chat thread (text, image, video preview, or file; no voice/calls)",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["text", "image", "video_preview", "file"] },
+        "text": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "mediaName": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "forwardedFrom": { "type": "string" },
+        "reactions": { "type": "object" },
+        "deliveredTo": { "type": "array", "items": { "type": "string" } },
+        "readBy": { "type": "array", "items": { "type": "string" } },
+        "edited": { "type": "boolean" },
+        "deletedForEveryone": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "messageType", "text", "edited", "deletedForEveryone", "createdAt", "updatedAt"]
+    },
+    "ShamStatus": {
+      "title": "ShamStatus",
+      "description": "24-hour expiring status (image, video preview frame, or text)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "statusType": { "type": "string", "enum": ["text", "image", "video_preview"] },
+        "caption": { "type": "string" },
+        "backgroundHex": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "audienceMode": { "type": "string", "enum": ["all", "contacts", "only_with", "except"] },
+        "allowedViewerIds": { "type": "array", "items": { "type": "string" } },
+        "excludedViewerIds": { "type": "array", "items": { "type": "string" } },
+        "viewerIds": { "type": "array", "items": { "type": "string" } },
+        "viewerNames": { "type": "object" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "statusType", "caption", "audienceMode", "viewerIds", "expiresAt", "createdAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Abuse/impersonation/technical report submitted by a signed-in user",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string" },
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["user", "chat", "message", "status", "media", "app_bug"] },
+        "targetId": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "screenshotData": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "in_review", "resolved", "dismissed"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackingCode", "reporterId", "reporterName", "targetType", "targetId", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Technical support request ticket with admin replies",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "category": { "type": "string" },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "screenshotData": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "answered", "closed"] },
+        "lastReplyPreview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackingCode", "userId", "userName", "category", "subject", "description", "status", "createdAt", "updatedAt"]
+    },
+    "SupportTicketReply": {
+      "title": "SupportTicketReply",
+      "description": "Message reply inside a support ticket",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "fromAdmin": { "type": "boolean" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "senderId", "senderName", "fromAdmin", "body", "createdAt"]
+    },
+    "AppAnnouncement": {
+      "title": "AppAnnouncement",
+      "description": "Official Sham AI announcement or app update published by admin",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "kind": { "type": "string", "enum": ["announcement", "update"] },
+        "versionName": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "sha256": { "type": "string" },
+        "authorId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "kind", "authorId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and synced app preferences"
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/UserContact" },
+      "description": "Owner-only saved Sham Chat contacts"
+    },
+    "/users/{userId}/synced_contacts/{syncId}": {
+      "schema": { "$ref": "#/entities/SyncedContactRecord" },
+      "description": "Owner-only hashed device contact sync records"
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/SyncedConversation" },
+      "description": "Owner-only synced AI conversations"
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SyncedMessage" },
+      "description": "Owner-only messages within an AI conversation"
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/SyncedNote" },
+      "description": "Owner-only synced notes"
+    },
+    "/users/{userId}/merchant_records/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncedMerchantRecord" },
+      "description": "Owner-only synced merchant records"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role registry (bootstrapped admin only)"
+    },
+    "/banned_users/{targetUid}": {
+      "schema": { "$ref": "#/entities/BannedUserRecord" },
+      "description": "Suspended accounts enforced across Sham Chat, Reports, and Support"
+    },
+    "/email_lookup/{emailHash}": {
+      "schema": { "$ref": "#/entities/EmailLookupRecord" },
+      "description": "Exact email SHA-256 lookup (get only; list disabled)"
+    },
+    "/phone_lookup/{phoneHash}": {
+      "schema": { "$ref": "#/entities/PhoneLookupRecord" },
+      "description": "Exact phone SHA-256 lookup (get only; list disabled)"
+    },
+    "/username_lookup/{usernameHash}": {
+      "schema": { "$ref": "#/entities/UsernameLookupRecord" },
+      "description": "Unique normalized lowercase username SHA-256 reservation lookup (get only; list disabled)"
+    },
+    "/chat_directory/{userId}": {
+      "schema": { "$ref": "#/entities/ChatDirectoryProfile" },
+      "description": "PII-free Sham Chat directory profile, search tokens, and privacy controls"
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockRecord" },
+      "description": "Blocker-only silent block entries (blockerUid__blockedUid)"
+    },
+    "/sham_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ShamChatThread" },
+      "description": "Participant-scoped 1-on-1 and group chats"
+    },
+    "/sham_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ShamChatMessage" },
+      "description": "Messages inside Sham Chat threads"
+    },
+    "/sham_statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/ShamStatus" },
+      "description": "24-hour expiring Sham Chat statuses"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "User-submitted safety and technical reports"
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Technical support center tickets"
+    },
+    "/support_tickets/{ticketId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/SupportTicketReply" },
+      "description": "Replies on support tickets"
+    },
+    "/app_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AppAnnouncement" },
+      "description": "Admin-published announcements and official updates"
+    }
+  }
+}

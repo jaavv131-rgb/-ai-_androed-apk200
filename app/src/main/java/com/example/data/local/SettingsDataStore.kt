@@ -1,0 +1,165 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.ArabicFontOption
+import com.example.ui.theme.ShamTypographyPrefs
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.shamPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "sham_ai_settings")
+
+data class ShamSettingsState(
+    val typography: ShamTypographyPrefs = ShamTypographyPrefs(),
+    val selectedModelKey: String = "SHAM",
+    val voiceBackgroundEnabled: Boolean = false,
+    val merchantModeEnabled: Boolean = false,
+    val guestModeAccepted: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
+    val updateManifestUrl: String = "",
+    val lastSyncTimestamp: Long = 0L,
+    val hideNotificationPreview: Boolean = false,
+    val deviceSessionUid: String = "",
+    val deviceSessionEpoch: Long = -1L
+)
+
+class SettingsDataStore(private val context: Context) {
+    private val dataStore = context.applicationContext.shamPrefsDataStore
+
+    private object Keys {
+        val FONT_KEY = stringPreferencesKey("font_family_key")
+        val APPLY_TO_ALL = booleanPreferencesKey("apply_font_to_all")
+        val APPLY_THULUTH_CHATS = booleanPreferencesKey("apply_thuluth_to_chats")
+        val FONT_SCALE = floatPreferencesKey("font_scale")
+        val FONT_WEIGHT = intPreferencesKey("font_weight_level")
+        val MODEL_KEY = stringPreferencesKey("selected_model_key")
+        val VOICE_BG = booleanPreferencesKey("voice_bg_enabled")
+        val MERCHANT_MODE = booleanPreferencesKey("merchant_mode_enabled")
+        val GUEST_ACCEPTED = booleanPreferencesKey("guest_mode_accepted")
+        val AUTO_UPDATE = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_MANIFEST_URL = stringPreferencesKey("update_manifest_url")
+        val LAST_SYNC = longPreferencesKey("last_sync_timestamp")
+        val HIDE_NOTIFY_PREVIEW = booleanPreferencesKey("hide_notification_preview")
+        val DEVICE_SESSION_UID = stringPreferencesKey("device_session_uid")
+        val DEVICE_SESSION_EPOCH = longPreferencesKey("device_session_epoch")
+    }
+
+    val settingsFlow: Flow<ShamSettingsState> = dataStore.data.map { prefs ->
+        val font = ArabicFontOption.fromKey(prefs[Keys.FONT_KEY])
+        ShamSettingsState(
+            typography = ShamTypographyPrefs(
+                selectedFont = font,
+                applyToAllText = prefs[Keys.APPLY_TO_ALL] ?: false,
+                applyThuluthToChats = prefs[Keys.APPLY_THULUTH_CHATS] ?: false,
+                fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.4f),
+                fontWeightLevel = (prefs[Keys.FONT_WEIGHT] ?: 400).coerceIn(300, 700)
+            ),
+            selectedModelKey = prefs[Keys.MODEL_KEY] ?: "SHAM",
+            voiceBackgroundEnabled = prefs[Keys.VOICE_BG] ?: false,
+            merchantModeEnabled = prefs[Keys.MERCHANT_MODE] ?: false,
+            guestModeAccepted = prefs[Keys.GUEST_ACCEPTED] ?: false,
+            autoCheckUpdates = prefs[Keys.AUTO_UPDATE] ?: true,
+            updateManifestUrl = prefs[Keys.UPDATE_MANIFEST_URL] ?: "",
+            lastSyncTimestamp = prefs[Keys.LAST_SYNC] ?: 0L,
+            hideNotificationPreview = prefs[Keys.HIDE_NOTIFY_PREVIEW] ?: false,
+            deviceSessionUid = prefs[Keys.DEVICE_SESSION_UID] ?: "",
+            deviceSessionEpoch = prefs[Keys.DEVICE_SESSION_EPOCH] ?: -1L
+        )
+    }
+
+    suspend fun setFontOption(font: ArabicFontOption) {
+        dataStore.edit {
+            it[Keys.FONT_KEY] = font.key
+            // Apply the user's selected font immediately across all UI, menus, settings, and chats
+            it[Keys.APPLY_TO_ALL] = true
+            if (font != ArabicFontOption.THULUTH) {
+                it[Keys.APPLY_THULUTH_CHATS] = false
+            }
+        }
+    }
+
+    suspend fun setApplyFontToAll(enabled: Boolean) {
+        dataStore.edit { it[Keys.APPLY_TO_ALL] = enabled }
+    }
+
+    suspend fun setApplyThuluthToChats(enabled: Boolean) {
+        dataStore.edit { it[Keys.APPLY_THULUTH_CHATS] = enabled }
+    }
+
+    suspend fun setFontScale(scale: Float) {
+        dataStore.edit { it[Keys.FONT_SCALE] = scale.coerceIn(0.85f, 1.4f) }
+    }
+
+    suspend fun setFontWeightLevel(weight: Int) {
+        dataStore.edit { it[Keys.FONT_WEIGHT] = weight.coerceIn(300, 700) }
+    }
+
+    suspend fun restoreDefaultFont() {
+        dataStore.edit {
+            it[Keys.FONT_KEY] = ArabicFontOption.THULUTH.key
+            it[Keys.APPLY_TO_ALL] = false
+            it[Keys.APPLY_THULUTH_CHATS] = false
+            it[Keys.FONT_SCALE] = 1.0f
+            it[Keys.FONT_WEIGHT] = 400
+        }
+    }
+
+    suspend fun setSelectedModel(modelKey: String) {
+        dataStore.edit { it[Keys.MODEL_KEY] = modelKey }
+    }
+
+    suspend fun setVoiceBackgroundEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.VOICE_BG] = enabled }
+    }
+
+    suspend fun setMerchantModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.MERCHANT_MODE] = enabled }
+    }
+
+    suspend fun setGuestModeAccepted(accepted: Boolean) {
+        dataStore.edit { it[Keys.GUEST_ACCEPTED] = accepted }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_UPDATE] = enabled }
+    }
+
+    suspend fun setUpdateManifestUrl(url: String) {
+        dataStore.edit { it[Keys.UPDATE_MANIFEST_URL] = url.trim() }
+    }
+
+    suspend fun setLastSyncTimestamp(ts: Long) {
+        dataStore.edit { it[Keys.LAST_SYNC] = ts }
+    }
+
+    suspend fun setHideNotificationPreview(enabled: Boolean) {
+        dataStore.edit { it[Keys.HIDE_NOTIFY_PREVIEW] = enabled }
+        context.applicationContext
+            .getSharedPreferences("sham_notify_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("hide_preview_global", enabled)
+            .apply()
+    }
+
+    suspend fun setDeviceSessionEpoch(uid: String, epoch: Long) {
+        dataStore.edit {
+            it[Keys.DEVICE_SESSION_UID] = uid
+            it[Keys.DEVICE_SESSION_EPOCH] = epoch
+        }
+    }
+
+    suspend fun clearDeviceSessionEpoch() {
+        dataStore.edit {
+            it[Keys.DEVICE_SESSION_UID] = ""
+            it[Keys.DEVICE_SESSION_EPOCH] = -1L
+        }
+    }
+}

@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Sham AI</string>
+    <string name="app_subtitle">شام AI</string>
+    <string name="welcome_title">أهلاً بك في شام AI</string>
+    <string name="welcome_subtitle">مساعدك السوري الذكي للمحادثة، التواصل عبر Sham Chat، وإدارة أعمالك</string>
+    <string name="chat_placeholder">اسأل شام AI أي شيء…</string>
+    <string name="support_whatsapp_number">+963998687600</string>
+    <string name="support_whatsapp_url">https://wa.me/963998687600</string>
+    <string name="vision_channel_name">الرؤية الذكية للشاشة</string>
+    <string name="voice_channel_name">المساعد الصوتي في الخلفية</string>
+    <string name="reminders_channel_name">التذكيرات والمنبه والتحديثات</string>
+    <string name="sham_chat_channel_name">رسائل Sham Chat والتنبيهات الفورية</string>
+    <string name="support_channel_name">تذاكر الدعم الفني والبلاغات</string>
+</resources>
