@@ -30,7 +30,6 @@ import com.example.service.ShamAlarmReceiver
 import com.example.utils.DocumentProcessor
 import com.example.utils.MediaStudioProcessor
 import com.example.utils.ParsedDocument
-import com.example.utils.RemoteUpdateManifest
 import com.example.utils.UpdateManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -169,14 +168,21 @@ class ToolsWorkspaceViewModel(
     private val _isSocialBusy = MutableStateFlow(false)
     val isSocialBusy: StateFlow<Boolean> = _isSocialBusy.asStateFlow()
 
-    private val _updateBanner = MutableStateFlow<RemoteUpdateManifest?>(null)
-    val updateBanner: StateFlow<RemoteUpdateManifest?> = _updateBanner.asStateFlow()
-
     private val _updateStatus = MutableStateFlow<String?>(null)
     val updateStatus: StateFlow<String?> = _updateStatus.asStateFlow()
 
+    val isGuestMode: Boolean get() = currentUserId == null
+
     init {
-        seedSocialPlatformsIfEmpty()
+        if (currentUserId != null) {
+            seedSocialPlatformsIfEmpty()
+        }
+    }
+
+    private fun requireSignedIn(actionName: String, onBlocked: (String) -> Unit): Boolean {
+        if (currentUserId != null) return true
+        onBlocked("ميزة «$actionName» تتطلب تسجيل الدخول بحساب Google.")
+        return false
     }
 
     private fun seedSocialPlatformsIfEmpty() {
@@ -220,6 +226,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun searchInternet(query: String) {
+        if (!requireSignedIn("البحث الذكي") { _browserStatus.value = it }) return
         if (query.isBlank()) return
         viewModelScope.launch {
             _isBrowserBusy.value = true
@@ -232,6 +239,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun summarizeOpenPage(url: String, question: String? = null) {
+        if (!requireSignedIn("تلخيص المتصفح") { _browserStatus.value = it }) return
         viewModelScope.launch {
             _isBrowserBusy.value = true
             _browserStatus.value = null
@@ -267,6 +275,7 @@ class ToolsWorkspaceViewModel(
 
     // --- Media Studio ---
     fun loadStudioImage(uri: Uri) {
+        if (!requireSignedIn("استوديو الوسائط") { _studioStatus.value = it }) return
         viewModelScope.launch {
             _isStudioBusy.value = true
             val bmp = MediaStudioProcessor.loadScaledBitmap(context, uri)
@@ -285,6 +294,7 @@ class ToolsWorkspaceViewModel(
         aspectRatio: ShamImageAspectRatio = ShamImageAspectRatio.SQUARE_1_1,
         style: ShamImageStyle = ShamImageStyle.AUTO
     ) {
+        if (!requireSignedIn("توليد الصور") { _studioStatus.value = it }) return
         if (prompt.isBlank()) return
         viewModelScope.launch {
             _isStudioBusy.value = true
@@ -304,6 +314,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun editAiImage(instruction: String) {
+        if (!requireSignedIn("تعديل الصور") { _studioStatus.value = it }) return
         val src = _studioBitmap.value ?: return
         viewModelScope.launch {
             _isStudioBusy.value = true
@@ -330,6 +341,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun analyzeStudioImage(question: String = "حلّل هذه الصورة بالتفصيل بالعربية.") {
+        if (!requireSignedIn("تحليل الصور") { _studioStatus.value = it }) return
         val src = _studioBitmap.value ?: return
         viewModelScope.launch {
             _isStudioBusy.value = true
@@ -364,6 +376,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun generateStoryboardSequence(scenePrompt: String, style: ShamImageStyle = ShamImageStyle.CINEMATIC) {
+        if (!requireSignedIn("اللوحة المصورة") { _studioStatus.value = it }) return
         if (scenePrompt.isBlank()) return
         viewModelScope.launch {
             _isStudioBusy.value = true
@@ -398,6 +411,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun analyzeOrTrimVideo(uri: Uri, trimStartSec: Long?, trimEndSec: Long?) {
+        if (!requireSignedIn("استوديو الفيديو") { _studioStatus.value = it }) return
         viewModelScope.launch {
             _isStudioBusy.value = true
             if (trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec) {
@@ -427,6 +441,7 @@ class ToolsWorkspaceViewModel(
 
     // --- Files & Documents ---
     fun openDocument(uri: Uri) {
+        if (!requireSignedIn("إدارة الملفات") { _fileStatus.value = it }) return
         viewModelScope.launch {
             _isFileBusy.value = true
             _fileStatus.value = null
@@ -443,6 +458,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun summarizeOpenedDocument() {
+        if (!requireSignedIn("تلخيص المستندات") { _fileStatus.value = it }) return
         val doc = _openedDocument.value ?: return
         viewModelScope.launch {
             _isFileBusy.value = true
@@ -455,6 +471,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun askQuestionAboutDocument(question: String) {
+        if (!requireSignedIn("أسئلة المستندات") { _fileStatus.value = it }) return
         val doc = _openedDocument.value ?: return
         if (question.isBlank()) return
         viewModelScope.launch {
@@ -485,6 +502,7 @@ class ToolsWorkspaceViewModel(
 
     // --- Coding Lab ---
     fun runCodingAiTask(language: String, codeOrPrompt: String, actionType: String) {
+        if (!requireSignedIn("مختبر البرمجة") { _codingStatus.value = it }) return
         if (codeOrPrompt.isBlank()) return
         viewModelScope.launch {
             _isCodingBusy.value = true
@@ -502,6 +520,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun exportCodeProject(filename: String, content: String) {
+        if (!requireSignedIn("تصدير الكود") { _codingStatus.value = it }) return
         viewModelScope.launch {
             val file = File(File(context.filesDir, "exports").apply { mkdirs() }, filename.ifBlank { "Main.kt" })
             file.writeText(content)
@@ -511,6 +530,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun exportCodeProjectZipBundle(projectTitle: String, filename: String, language: String, code: String) {
+        if (!requireSignedIn("تصدير الكود") { _codingStatus.value = it }) return
         if (code.isBlank()) return
         viewModelScope.launch {
             val safeFile = filename.ifBlank { "Main.kt" }
@@ -529,6 +549,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun saveCodeProject(title: String, language: String, filename: String, code: String) {
+        if (!requireSignedIn("حفظ المشروع البرمجي") { _codingStatus.value = it }) return
         if (code.isBlank()) return
         viewModelScope.launch {
             val safeTitle = title.ifBlank { filename.ifBlank { "مشروع $language" } }
@@ -553,6 +574,7 @@ class ToolsWorkspaceViewModel(
 
     // --- Daily Tools CRUD ---
     fun saveNote(title: String, body: String, category: String = "عام") {
+        if (currentUserId == null) return
         if (title.isBlank() && body.isBlank()) return
         viewModelScope.launch {
             val note = NoteEntity(
@@ -562,16 +584,19 @@ class ToolsWorkspaceViewModel(
                 category = category.ifBlank { "عام" }
             )
             dao.upsertNote(note)
-            if (currentUserId != null && webSearch.isOnline()) {
+            if (webSearch.isOnline()) {
                 syncRepo.syncNote(note).onSuccess { dao.upsertNote(note.copy(syncedToCloud = true)) }
             }
         }
     }
 
-    fun deleteNote(id: String) { viewModelScope.launch { dao.deleteNote(id) } }
+    fun deleteNote(id: String) {
+        if (currentUserId == null) return
+        viewModelScope.launch { dao.deleteNote(id) }
+    }
 
     fun addReminder(title: String, minutesFromNow: Int) {
-        if (title.isBlank()) return
+        if (currentUserId == null || title.isBlank()) return
         viewModelScope.launch {
             val trigger = System.currentTimeMillis() + minutesFromNow.coerceAtLeast(1) * 60_000L
             val id = UUID.randomUUID().toString()
@@ -581,58 +606,79 @@ class ToolsWorkspaceViewModel(
     }
 
     fun toggleReminder(item: ReminderEntity) {
+        if (currentUserId == null) return
         viewModelScope.launch { dao.upsertReminder(item.copy(completed = !item.completed)) }
     }
 
-    fun deleteReminder(id: String) { viewModelScope.launch { dao.deleteReminder(id) } }
+    fun deleteReminder(id: String) {
+        if (currentUserId == null) return
+        viewModelScope.launch { dao.deleteReminder(id) }
+    }
 
     fun addExpense(title: String, amount: Double, currency: String, category: String) {
-        if (title.isBlank()) return
+        if (currentUserId == null || title.isBlank()) return
         viewModelScope.launch {
             dao.upsertExpense(ExpenseEntity(UUID.randomUUID().toString(), title, amount, currency, category))
         }
     }
 
-    fun deleteExpense(id: String) { viewModelScope.launch { dao.deleteExpense(id) } }
+    fun deleteExpense(id: String) {
+        if (currentUserId == null) return
+        viewModelScope.launch { dao.deleteExpense(id) }
+    }
 
     fun saveEncryptedPassword(service: String, username: String, rawSecret: String, notes: String = "") {
-        if (service.isBlank() || rawSecret.isBlank()) return
+        if (currentUserId == null || service.isBlank() || rawSecret.isBlank()) return
         viewModelScope.launch {
             val encrypted = KeystoreCrypto.encrypt(rawSecret)
             dao.upsertPassword(PasswordEntryEntity(UUID.randomUUID().toString(), service, username, encrypted, notes))
         }
     }
 
-    fun decryptPassword(encrypted: String): String = runCatching { KeystoreCrypto.decrypt(encrypted) }.getOrDefault("تعذر فك التشفير")
+    fun decryptPassword(encrypted: String): String {
+        if (currentUserId == null) return "يتطلب تسجيل الدخول بحساب Google"
+        return runCatching { KeystoreCrypto.decrypt(encrypted) }.getOrDefault("تعذر فك التشفير")
+    }
 
-    fun deletePassword(id: String) { viewModelScope.launch { dao.deletePassword(id) } }
+    fun deletePassword(id: String) {
+        if (currentUserId == null) return
+        viewModelScope.launch { dao.deletePassword(id) }
+    }
 
     fun addClipboardItem(content: String) {
-        if (content.isBlank()) return
+        if (currentUserId == null || content.isBlank()) return
         viewModelScope.launch { dao.upsertClipboard(ClipboardEntryEntity(UUID.randomUUID().toString(), content)) }
     }
 
     fun toggleClipboardPin(item: ClipboardEntryEntity) {
+        if (currentUserId == null) return
         viewModelScope.launch { dao.upsertClipboard(item.copy(pinned = !item.pinned)) }
     }
 
-    fun deleteClipboardItem(id: String) { viewModelScope.launch { dao.deleteClipboard(id) } }
+    fun deleteClipboardItem(id: String) {
+        if (currentUserId == null) return
+        viewModelScope.launch { dao.deleteClipboard(id) }
+    }
 
     // --- Merchant Mode CRUD ---
     fun saveMerchantProduct(name: String, barcode: String, buyPrice: Double, sellPrice: Double, stock: Int, category: String) {
-        if (name.isBlank()) return
+        if (currentUserId == null || name.isBlank()) return
         viewModelScope.launch {
             val prod = MerchantProductEntity(UUID.randomUUID().toString(), name, barcode, buyPrice, sellPrice, stock, category)
             dao.upsertMerchantProduct(prod)
-            if (currentUserId != null && webSearch.isOnline()) {
+            if (webSearch.isOnline()) {
                 syncRepo.syncMerchantProduct(prod).onSuccess { dao.upsertMerchantProduct(prod.copy(syncedToCloud = true)) }
             }
         }
     }
 
-    fun deleteMerchantProduct(id: String) { viewModelScope.launch { dao.deleteMerchantProduct(id) } }
+    fun deleteMerchantProduct(id: String) {
+        if (currentUserId == null) return
+        viewModelScope.launch { dao.deleteMerchantProduct(id) }
+    }
 
     fun recordMerchantSale(product: MerchantProductEntity, qty: Int, customerName: String, onCredit: Boolean) {
+        if (currentUserId == null) return
         viewModelScope.launch {
             val safeQty = qty.coerceIn(1, product.stockQuantity.coerceAtLeast(1))
             val total = product.sellPrice * safeQty
@@ -658,26 +704,27 @@ class ToolsWorkspaceViewModel(
                     note = "فاتورة $invoiceNo"
                 )
                 dao.upsertMerchantDebt(debt)
-                if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
+                if (webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
             }
-            if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantSale(sale)
+            if (webSearch.isOnline()) syncRepo.syncMerchantSale(sale)
         }
     }
 
     fun addMerchantDebt(partyName: String, partyType: String, amount: Double, phone: String, note: String) {
-        if (partyName.isBlank()) return
+        if (currentUserId == null || partyName.isBlank()) return
         viewModelScope.launch {
             val debt = MerchantDebtEntity(UUID.randomUUID().toString(), partyName, partyType, amount, phone, note)
             dao.upsertMerchantDebt(debt)
-            if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
+            if (webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
         }
     }
 
     fun toggleDebtSettled(debt: MerchantDebtEntity) {
+        if (currentUserId == null) return
         viewModelScope.launch {
             val updated = debt.copy(settled = !debt.settled, updatedAt = System.currentTimeMillis())
             dao.upsertMerchantDebt(updated)
-            if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantDebt(updated)
+            if (webSearch.isOnline()) syncRepo.syncMerchantDebt(updated)
         }
     }
 
@@ -685,6 +732,7 @@ class ToolsWorkspaceViewModel(
     fun getSocialPlatformSpecs(): List<SocialPlatformSpec> = socialRepo.supportedPlatforms
 
     fun updateSocialDraft(platformId: String, account: String, connected: Boolean, draft: String) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         viewModelScope.launch {
             val existing = dao.getSocialConnectionOnce(platformId)
             val name = existing?.platformName ?: platformId
@@ -700,11 +748,13 @@ class ToolsWorkspaceViewModel(
     }
 
     fun launchOfficialSocialOAuth(activityContext: android.content.Context, platformId: String) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         socialRepo.launchOfficialOAuth(activityContext, platformId)
             .onFailure { _socialStatusBanner.value = it.localizedMessage }
     }
 
     fun handleSocialOAuthCallback(uri: Uri) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         viewModelScope.launch {
             socialRepo.handleOAuthCallback(uri)
                 .onSuccess { name -> _socialStatusBanner.value = "تم ربط $name بنجاح عبر OAuth المشفر." }
@@ -713,6 +763,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun connectTelegramBot(botToken: String, targetChannel: String) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         viewModelScope.launch {
             _isSocialBusy.value = true
             socialRepo.connectTelegramBot(botToken, targetChannel)
@@ -723,6 +774,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun disconnectSocialPlatform(platformId: String) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         viewModelScope.launch {
             socialRepo.disconnectPlatform(platformId)
             _socialStatusBanner.value = "تم فصل الحساب ومسح رمز التفويض المحلي."
@@ -730,6 +782,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun generateSocialAiText(task: String, platformName: String, topicOrDraft: String, onResult: (String) -> Unit) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         viewModelScope.launch {
             _isSocialBusy.value = true
             socialRepo.generateAiAssist(task, platformName, topicOrDraft)
@@ -748,6 +801,7 @@ class ToolsWorkspaceViewModel(
         scheduledAtMillis: Long = 0L,
         postIdToDelete: String? = null
     ) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         val conn = socialConnections.value.firstOrNull { it.platformId == platformId }
         _pendingSocialConfirmation.value = PendingSocialConfirmation(
             actionType = actionType,
@@ -766,6 +820,7 @@ class ToolsWorkspaceViewModel(
     }
 
     fun confirmPendingSocialAction(activityContext: android.content.Context) {
+        if (!requireSignedIn("Sham Social Manager") { _socialStatusBanner.value = it }) return
         val pending = _pendingSocialConfirmation.value ?: return
         _pendingSocialConfirmation.value = null
         viewModelScope.launch {
@@ -809,7 +864,7 @@ class ToolsWorkspaceViewModel(
         }
     }
 
-    // --- Updates & Releases ---
+    // --- Local APK Verification (Standalone, no remote manifest server) ---
     fun inspectLocalApkUpdate(uri: Uri) {
         viewModelScope.launch {
             _updateStatus.value = "جارٍ فحص التوقيع وبصمة SHA-256…"
@@ -835,58 +890,15 @@ class ToolsWorkspaceViewModel(
         }
     }
 
-    fun addDeveloperRelease(versionName: String, versionCode: Int, changelog: String, url: String, sha256: String) {
-        if (versionName.isBlank()) return
-        viewModelScope.launch {
-            dao.upsertRelease(
-                ReleaseRecordEntity(
-                    id = UUID.randomUUID().toString(),
-                    versionName = versionName,
-                    versionCode = versionCode,
-                    changelog = changelog,
-                    sha256Checksum = sha256,
-                    downloadUrl = url,
-                    signatureVerified = sha256.isNotBlank()
-                )
-            )
-            _updateStatus.value = "تم تسجيل الإصدار v$versionName في لوحة المطور."
-        }
-    }
-
-    fun checkManifestUpdate(manifestUrl: String) {
-        if (manifestUrl.isBlank()) {
-            _updateStatus.value = "أدخل رابط بيان التحديثات (HTTPS JSON) أولاً."
-            return
-        }
-        viewModelScope.launch {
-            container.settingsStore.setUpdateManifestUrl(manifestUrl)
-            UpdateManager.checkRemoteManifest(manifestUrl)
-                .onSuccess { manifest ->
-                    _updateBanner.value = manifest
-                    _updateStatus.value = "تم العثور على الإصدار v${manifest.versionName}."
-                }
-                .onFailure { _updateStatus.value = it.localizedMessage }
-        }
-    }
-
     fun installRelease(release: ReleaseRecordEntity) {
         if (release.localApkPath.isNotBlank()) {
             val f = File(release.localApkPath)
             if (f.exists()) {
                 UpdateManager.openApkForUserInstall(context, f)
-                return
-            }
-        }
-        if (release.downloadUrl.startsWith("https://")) {
-            viewModelScope.launch {
-                _updateStatus.value = "جارٍ تنزيل التحديث والتحقق من التوقيع…"
-                UpdateManager.downloadVerifiedApk(context, release.downloadUrl, release.sha256Checksum)
-                    .onSuccess { (file, _) ->
-                        _updateStatus.value = "التحديث جاهز للتثبيت مع الحفاظ على كافة بياناتك."
-                        UpdateManager.openApkForUserInstall(context, file)
-                    }
-                    .onFailure { _updateStatus.value = it.localizedMessage }
+            } else {
+                _updateStatus.value = "ملف APK المحلي غير موجود على الجهاز."
             }
         }
     }
 }
+

@@ -114,7 +114,7 @@ fun ShamChatScreen(
     viewModel: ShamCommunityViewModel,
     onOpenSupport: () -> Unit,
     onOpenReport: (targetType: String, targetId: String) -> Unit,
-    onOpenAuthPortal: () -> Unit = {},
+    onAuthSuccess: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,8 +178,7 @@ fun ShamChatScreen(
                 isSignedIn = false,
                 onSyncNow = {},
                 onSignOut = {},
-                onAuthSuccess = {},
-                onOpenAuthPortal = onOpenAuthPortal
+                onAuthSuccess = onAuthSuccess
             )
         }
         return

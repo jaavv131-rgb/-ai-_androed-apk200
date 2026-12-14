@@ -14,12 +14,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.ai.ShamImageStyle
 import com.example.ai.ShamModelTier
 import com.example.di.ShamContainer
-import com.example.ui.screens.CodingLabScreen
+import com.example.ui.screens.CodingStudioScreen
 import com.example.ui.screens.FilesManagerScreen
 import com.example.ui.screens.MediaStudioScreen
 import com.example.ui.theme.ShamAITheme
 import com.example.utils.DocumentProcessor
 import com.example.viewmodel.CODING_PROJECT_CATEGORY
+import com.example.viewmodel.CodingStudioViewModel
 import com.example.viewmodel.ToolsWorkspaceViewModel
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -158,7 +159,7 @@ class StudioFilesAndCodingUpgradeTest {
     @Test
     fun `ToolsWorkspaceViewModel saves coding projects under coding_project category`() = runBlocking {
         val container = ShamContainer(context)
-        val vm = ToolsWorkspaceViewModel(container, currentUserId = null)
+        val vm = ToolsWorkspaceViewModel(container, currentUserId = "test_user_uid")
 
         vm.saveCodeProject(
             title = "آلة حاسبة ذكية",
@@ -192,19 +193,19 @@ class StudioFilesAndCodingUpgradeTest {
     }
 
     @Test
-    fun `CodingLabScreen allows saving project and ZIP export when code is entered`() {
+    fun `CodingStudioScreen exposes project header, APK build, and ZIP export for signed-in users`() {
         val container = ShamContainer(context)
-        val vm = ToolsWorkspaceViewModel(container, currentUserId = null)
+        val vm = CodingStudioViewModel(container, currentUserId = "test_user_uid")
 
         composeRule.setContent {
             ShamAITheme {
-                CodingLabScreen(viewModel = vm, onBack = {})
+                CodingStudioScreen(viewModel = vm, onBack = {})
             }
         }
 
-        composeRule.onNodeWithTag("coding_input_field").performTextInput("fun hello() = println(1)")
-        composeRule.onNodeWithTag("coding_save_project_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("coding_export_zip_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_project_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_export_zip_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_apk_build_button").assertIsDisplayed()
     }
 
     @Test

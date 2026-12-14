@@ -25,10 +25,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SocialConnectionEntity::class,
         SocialPostEntity::class,
         SyncedContactEntity::class,
-        ReleaseRecordEntity::class,
-        VerificationRequestEntity::class
+        ReleaseRecordEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ShamDatabase : RoomDatabase() {
@@ -37,6 +36,9 @@ abstract class ShamDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: ShamDatabase? = null
+
+        @Volatile
+        private var INSTANCE_DIR: String? = null
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -117,16 +119,38 @@ abstract class ShamDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS verification_requests")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN ownerScopeKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_conversations_ownerScopeKey ON conversations(ownerScopeKey)")
+            }
+        }
+
         fun getInstance(context: Context): ShamDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    ShamDatabase::class.java,
-                    "sham_ai_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                    .fallbackToDestructiveMigration(true)
-                    .build()
-                    .also { INSTANCE = it }
+            val appCtx = context.applicationContext
+            val dir = runCatching { appCtx.filesDir.canonicalPath }.getOrElse { appCtx.filesDir.absolutePath }
+            val existing = INSTANCE
+            if (existing != null && INSTANCE_DIR == dir) {
+                return existing
+            }
+            return synchronized(this) {
+                val again = INSTANCE
+                if (again != null && INSTANCE_DIR == dir) {
+                    again
+                } else {
+                    Room.databaseBuilder(
+                        appCtx,
+                        ShamDatabase::class.java,
+                        "sham_ai_local.db"
+                    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                        .fallbackToDestructiveMigration(true)
+                        .build()
+                        .also {
+                            INSTANCE = it
+                            INSTANCE_DIR = dir
+                        }
+                }
             }
         }
     }

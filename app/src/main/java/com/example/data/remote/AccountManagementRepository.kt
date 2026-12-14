@@ -1,6 +1,5 @@
 package com.example.data.remote
 
-import android.app.Activity
 import android.content.Context
 import android.net.Uri
 import com.example.R
@@ -9,8 +8,6 @@ import com.example.utils.DeviceContactsHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -42,12 +39,12 @@ class AccountManagementRepository(
     private val credentialsRepo by lazy { AccountCredentialsRepository(context, db, auth) }
 
     private fun requireUser(): FirebaseUser =
-        auth.currentUser ?: throw IllegalStateException("يرجى تسجيل الدخول بحسابك أولاً.")
+        auth.currentUser ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب Google أولاً.")
 
     private fun usernameHash(usernameLower: String): String =
         DeviceContactsHelper.sha256Hex(usernameLower.trim().lowercase(Locale.ROOT))
 
-    fun observeAccountSnapshot(pendingNewEmailFlow: Flow<String?>): Flow<AccountSnapshot?> = flow {
+    fun observeAccountSnapshot(): Flow<AccountSnapshot?> = flow {
         val user = auth.currentUser
         if (user == null) {
             emit(null)
@@ -71,9 +68,9 @@ class AccountManagementRepository(
                 emit(null)
             }
         emitAll(
-            combine(userFlow, dirFlow, pendingNewEmailFlow) { profile, dir, pendingEmail ->
+            combine(userFlow, dirFlow) { profile, dir ->
                 val activeUser = auth.currentUser ?: return@combine null
-                buildSnapshot(activeUser, profile, dir, pendingEmail)
+                buildSnapshot(activeUser, profile, dir)
             }
         )
     }
@@ -81,26 +78,18 @@ class AccountManagementRepository(
     private fun buildSnapshot(
         user: FirebaseUser,
         profile: UserProfileDto?,
-        dir: ChatDirectoryProfileDto?,
-        pendingNewEmail: String?
+        dir: ChatDirectoryProfileDto?
     ): AccountSnapshot {
-        val providerInfos = AccountProviderType.entries.map { type ->
-            val matched = user.providerData.firstOrNull { it.providerId == type.providerId }
-            val idText = when (type) {
-                AccountProviderType.GOOGLE -> matched?.email ?: user.email
-                AccountProviderType.EMAIL_PASSWORD -> matched?.email ?: user.email
-                AccountProviderType.PHONE -> matched?.phoneNumber ?: user.phoneNumber
-            }
-            LinkedProviderInfo(
-                type = type,
-                providerId = type.providerId,
-                identifier = idText,
-                isLinked = matched != null
-            )
-        }
+        val googleMatched = user.providerData.firstOrNull { it.providerId == AccountProviderType.GOOGLE.providerId }
         val effectiveEmail = user.email?.takeIf { it.isNotBlank() } ?: profile?.email
-        val effectivePhone = user.phoneNumber?.takeIf { it.isNotBlank() } ?: profile?.phoneNumber
-        val effectivePhoneVerified = !user.phoneNumber.isNullOrBlank() || (profile?.phoneVerified == true)
+        val providerInfos = listOf(
+            LinkedProviderInfo(
+                type = AccountProviderType.GOOGLE,
+                providerId = AccountProviderType.GOOGLE.providerId,
+                identifier = googleMatched?.email ?: effectiveEmail,
+                isLinked = googleMatched != null || !effectiveEmail.isNullOrBlank()
+            )
+        )
         val creationMillis = user.metadata?.creationTimestamp?.takeIf { it > 0L }
             ?: profile?.createdAt?.toDate()?.time
 
@@ -112,19 +101,16 @@ class AccountManagementRepository(
             username = profile?.username ?: dir?.username,
             email = effectiveEmail,
             emailVerified = user.isEmailVerified || (profile?.emailVerified == true),
-            phoneNumber = effectivePhone,
-            phoneVerified = effectivePhoneVerified,
             photoUrl = user.photoUrl?.toString()?.takeIf { it.isNotBlank() } ?: profile?.photoUrl,
             avatarBase64 = dir?.avatarBase64,
             createdAtMillis = creationMillis,
             lastSignInMillis = user.metadata?.lastSignInTimestamp?.takeIf { it > 0L },
             minSessionEpoch = profile?.minSessionEpoch ?: 0L,
-            linkedProviders = providerInfos,
-            pendingNewEmail = pendingNewEmail
+            linkedProviders = providerInfos
         )
     }
 
-    suspend fun reloadAuthUser(pendingNewEmail: String? = null): Result<AccountSnapshot> {
+    suspend fun reloadAuthUser(): Result<AccountSnapshot> {
         return try {
             val user = requireUser()
             user.reload().await()
@@ -133,7 +119,7 @@ class AccountManagementRepository(
                 .toObject(UserProfileDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             val dir = db.collection("chat_directory").document(refreshed.uid).get().await()
                 .toObject(ChatDirectoryProfileDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            Result.success(buildSnapshot(refreshed, profile, dir, pendingNewEmail))
+            Result.success(buildSnapshot(refreshed, profile, dir))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -192,7 +178,7 @@ class AccountManagementRepository(
     suspend fun updateUsername(rawUsername: String): Result<String> {
         val (clean, lower) = AccountValidation.validateUsername(rawUsername).getOrElse { return Result.failure(it) }
         val newHash = usernameHash(lower)
-        var path = "username_lookup/$newHash"
+        val path = "username_lookup/$newHash"
         return try {
             val user = requireUser()
             val uid = user.uid
@@ -309,7 +295,6 @@ class AccountManagementRepository(
             val currentEpoch = currentSnap.getLong("minSessionEpoch") ?: 0L
             val nextEpoch = (currentEpoch + 1L).coerceAtMost(1_000_000_000L)
 
-            // Guard BEFORE writing Firestore so this device adopts nextEpoch and never signs itself out
             settingsStore.setDeviceSessionEpoch(uid, nextEpoch)
 
             val committedEpoch = db.runTransaction { tx ->
@@ -351,58 +336,11 @@ class AccountManagementRepository(
         val currentSettings = settingsStore.settingsFlow.first()
         if (currentSettings.deviceSessionUid != uid || currentSettings.deviceSessionEpoch < 0L) {
             settingsStore.setDeviceSessionEpoch(uid, remoteEpoch)
-            return false // Initial device sign-in baseline adopted
+            return false
         }
         return remoteEpoch > currentSettings.deviceSessionEpoch
     }
 
-    // Delegated Credential / Verification Operations
-    suspend fun resendCurrentEmailVerification() = credentialsRepo.resendCurrentEmailVerification()
-
-    suspend fun syncCurrentEmailVerificationStatus() = credentialsRepo.syncCurrentEmailVerificationStatus()
-
-    suspend fun sendPasswordResetForCurrentEmail() = credentialsRepo.sendPasswordResetForCurrentEmail()
-
-    suspend fun requestEmailChangeWithVerification(
-        rawNewEmail: String,
-        currentPasswordForReauth: String? = null,
-        googleIdTokenForReauth: String? = null
-    ) = credentialsRepo.requestEmailChangeWithVerification(rawNewEmail, currentPasswordForReauth, googleIdTokenForReauth)
-
-    suspend fun finalizeEmailChangeAfterVerification(expectedNewEmail: String?, previousEmail: String?) =
-        credentialsRepo.finalizeEmailChangeAfterVerification(expectedNewEmail, previousEmail)
-
-    suspend fun startPhoneVerification(
-        activity: Activity,
-        countryCode: String,
-        rawLocalPhone: String,
-        resendToken: PhoneAuthProvider.ForceResendingToken? = null,
-        onEvent: (PhoneVerificationEvent) -> Unit
-    ) = credentialsRepo.startPhoneVerification(activity, countryCode, rawLocalPhone, resendToken, onEvent)
-
-    suspend fun applyPhoneCredential(
-        credential: PhoneAuthCredential,
-        e164Phone: String,
-        countryCode: String,
-        searchableByPhone: Boolean = true,
-        currentPasswordForReauth: String? = null,
-        googleIdTokenForReauth: String? = null
-    ) = credentialsRepo.applyPhoneCredential(
-        credential, e164Phone, countryCode, searchableByPhone, currentPasswordForReauth, googleIdTokenForReauth
-    )
-
-    suspend fun changePassword(currentPassword: String, newPassword: String, confirmPassword: String) =
-        credentialsRepo.changePassword(currentPassword, newPassword, confirmPassword)
-
-    suspend fun linkPasswordProvider(newPassword: String, confirmPassword: String, googleIdTokenForReauth: String? = null) =
-        credentialsRepo.linkPasswordProvider(newPassword, confirmPassword, googleIdTokenForReauth)
-
-    suspend fun linkGoogleProvider(googleIdToken: String) =
-        credentialsRepo.linkGoogleProvider(googleIdToken)
-
-    suspend fun unlinkProvider(
-        providerId: String,
-        currentPasswordForReauth: String? = null,
-        googleIdTokenForReauth: String? = null
-    ) = credentialsRepo.unlinkProvider(providerId, currentPasswordForReauth, googleIdTokenForReauth)
+    suspend fun reauthenticateWithGoogle(googleIdToken: String): Result<Unit> =
+        credentialsRepo.reauthenticateWithGoogle(googleIdToken)
 }

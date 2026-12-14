@@ -38,6 +38,7 @@ import java.util.UUID
 
 class CodingStudioViewModel(
     private val container: ShamContainer,
+    private val currentUserId: String? = null,
     private val externalAiClient: ExternalAiClient = ExternalAiClient(),
     private val cloudApkBuildClient: CloudApkBuildClient = CloudApkBuildClient(
         context = container.appContext,
@@ -52,6 +53,8 @@ class CodingStudioViewModel(
 
     private val context = container.appContext
     private val repo: CodingStudioRepository = container.codingStudioRepository
+
+    val isGuestMode: Boolean get() = currentUserId == null
 
     private val _projects = MutableStateFlow<List<StudioProject>>(emptyList())
     val projects: StateFlow<List<StudioProject>> = _projects.asStateFlow()
@@ -141,6 +144,12 @@ class CodingStudioViewModel(
         _externalConnections.value = repo.listExternalConnections()
     }
 
+    private fun requireSignedIn(actionName: String = "استوديو البرمجة"): Boolean {
+        if (currentUserId != null) return true
+        _statusBanner.value = "ميزة «$actionName» متاحة فقط بعد تسجيل الدخول بحساب Google."
+        return false
+    }
+
     fun clearStatusBanner() {
         _statusBanner.value = null
     }
@@ -162,6 +171,7 @@ class CodingStudioViewModel(
     }
 
     fun createNewProject(name: String, type: StudioProjectType, description: String = "") {
+        if (!requireSignedIn("إنشاء مشروع")) return
         viewModelScope.launch {
             val created = repo.createProject(name, type, description)
             refreshProjectList(created.id)
@@ -171,6 +181,7 @@ class CodingStudioViewModel(
     }
 
     fun renameActiveProject(newName: String) {
+        if (!requireSignedIn("إعادة تسمية المشروع")) return
         val current = _activeProject.value ?: return
         viewModelScope.launch {
             repo.renameProject(current.id, newName)?.let { updated ->
@@ -181,6 +192,7 @@ class CodingStudioViewModel(
     }
 
     fun duplicateProject(projectId: String) {
+        if (!requireSignedIn("تكرار المشروع")) return
         viewModelScope.launch {
             repo.duplicateProject(projectId)?.let { copy ->
                 refreshProjectList(copy.id)
@@ -190,6 +202,7 @@ class CodingStudioViewModel(
     }
 
     fun deleteProject(projectId: String) {
+        if (!requireSignedIn("حذف المشروع")) return
         viewModelScope.launch {
             repo.deleteProject(projectId)
             val remaining = repo.listProjects()
@@ -223,6 +236,7 @@ class CodingStudioViewModel(
     }
 
     fun saveEditorChanges() {
+        if (!requireSignedIn("حفظ التعديلات")) return
         val proj = _activeProject.value ?: return
         val path = _selectedFilePath.value ?: return
         val draft = _editorDraft.value
@@ -237,6 +251,7 @@ class CodingStudioViewModel(
     }
 
     fun addNewFile(relativePath: String, initialContent: String = "") {
+        if (!requireSignedIn("إضافة ملف")) return
         val proj = _activeProject.value ?: return
         viewModelScope.launch {
             runCatching {
@@ -255,6 +270,7 @@ class CodingStudioViewModel(
     }
 
     fun deleteFileConfirmed(relativePath: String) {
+        if (!requireSignedIn("حذف ملف")) return
         val proj = _activeProject.value ?: return
         viewModelScope.launch {
             repo.deleteFile(proj.id, relativePath)?.let { updated ->
@@ -265,6 +281,7 @@ class CodingStudioViewModel(
     }
 
     fun restoreRevision(revisionId: String) {
+        if (!requireSignedIn("استعادة نسخة")) return
         val proj = _activeProject.value ?: return
         viewModelScope.launch {
             repo.restoreRevision(proj.id, revisionId)?.let { updated ->
@@ -276,6 +293,7 @@ class CodingStudioViewModel(
     }
 
     fun exportActiveProjectZip() {
+        if (!requireSignedIn("تصدير المشروع")) return
         val proj = _activeProject.value ?: return
         viewModelScope.launch {
             repo.exportProjectZip(proj)
@@ -346,6 +364,7 @@ class CodingStudioViewModel(
     }
 
     fun sendStudioPrompt(rawInstruction: String) {
+        if (!requireSignedIn("البرمجة بالذكاء الاصطناعي")) return
         val instruction = rawInstruction.trim()
         val proj = _activeProject.value ?: return
         if (instruction.isEmpty() || _isAiBusy.value) return
@@ -470,6 +489,7 @@ class CodingStudioViewModel(
     }
 
     fun approvePendingChanges() {
+        if (!requireSignedIn("اعتماد التعديلات")) return
         val pending = _pendingApproval.value ?: return
         val proj = _activeProject.value ?: return
         _pendingApproval.value = null
@@ -539,6 +559,7 @@ class CodingStudioViewModel(
         selectedModel: String,
         consentForFiles: Boolean
     ) {
+        if (!requireSignedIn("اتصالات الذكاء الخارجي")) return
         viewModelScope.launch {
             val existing = _externalConnections.value.firstOrNull { it.id == existingId }
             val cleanBase = baseUrl.trim().ifBlank { providerType.defaultBaseUrl }
@@ -573,6 +594,7 @@ class CodingStudioViewModel(
     }
 
     fun testExternalConnection(connectionId: String) {
+        if (!requireSignedIn("اختبار الاتصال")) return
         val conn = _externalConnections.value.firstOrNull { it.id == connectionId } ?: return
         viewModelScope.launch {
             _isTestingConnection.value = true
@@ -634,6 +656,7 @@ class CodingStudioViewModel(
         rawBackendTokenIfChanged: String?,
         rawSigningPasswordIfChanged: String?
     ) {
+        if (!requireSignedIn("إعدادات بناء APK")) return
         val proj = _activeProject.value ?: return
         viewModelScope.launch {
             val encToken = if (!rawBackendTokenIfChanged.isNullOrBlank()) {
@@ -687,6 +710,7 @@ class CodingStudioViewModel(
     }
 
     fun startCloudApkBuild() {
+        if (!requireSignedIn("بناء حزمة APK")) return
         val proj = _activeProject.value ?: return
         activeBuildJob?.cancel()
         activeBuildJob = viewModelScope.launch {

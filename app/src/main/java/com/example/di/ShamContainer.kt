@@ -12,8 +12,6 @@ import com.example.data.remote.ShamAuthRepository
 import com.example.data.remote.ShamChatRepository
 import com.example.data.remote.ShamContactsRepository
 import com.example.data.remote.ShamSocialManagerRepository
-import com.example.data.remote.ShamVerificationAgent
-import com.example.data.remote.VerificationAgentConfigStore
 import com.example.data.remote.WebSearchService
 
 class ShamContainer(context: Context) {
@@ -34,11 +32,5 @@ class ShamContainer(context: Context) {
     }
     val socialManagerRepository: ShamSocialManagerRepository by lazy {
         ShamSocialManagerRepository(appContext, dao, aiRepository)
-    }
-    val verificationConfigStore: VerificationAgentConfigStore by lazy {
-        VerificationAgentConfigStore(appContext)
-    }
-    val verificationAgent: ShamVerificationAgent by lazy {
-        ShamVerificationAgent(dao, verificationConfigStore)
     }
 }

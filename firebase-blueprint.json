@@ -12,9 +12,9 @@
         "email": { "type": "string", "description": "Account email (owner private)" },
         "emailVerified": { "type": "boolean", "description": "Whether account email is verified" },
         "photoUrl": { "type": "string", "description": "Account photo URL" },
-        "phoneCountryCode": { "type": "string", "description": "Optional country code" },
-        "phoneNumber": { "type": "string", "description": "Optional E.164 phone number" },
-        "phoneVerified": { "type": "boolean", "description": "Whether phone number is verified via Firebase Phone Auth" },
+        "phoneCountryCode": { "type": "string", "description": "Optional display country code for Sham Chat contacts" },
+        "phoneNumber": { "type": "string", "description": "Optional display E.164 phone number for Sham Chat contacts (always unverified)" },
+        "phoneVerified": { "type": "boolean", "description": "Must be false (standalone Google Sign-In only)" },
         "minSessionEpoch": { "type": "integer", "description": "Minimum valid device session epoch; incremented to sign out other devices" },
         "hideNotificationPreview": { "type": "boolean", "description": "Whether to mask sender/message text in notifications" },
         "fontFamilyKey": { "type": "string", "description": "Selected Arabic font key" },
@@ -116,30 +116,6 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "recordType", "title", "amount", "quantity", "settled", "createdAt", "updatedAt"]
-    },
-    "AdminRecord": {
-      "title": "AdminRecord",
-      "description": "Authorized Sham AI administrator role marker",
-      "type": "object",
-      "properties": {
-        "adminUid": { "type": "string" },
-        "email": { "type": "string" },
-        "role": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["adminUid", "email", "role", "createdAt"]
-    },
-    "BannedUserRecord": {
-      "title": "BannedUserRecord",
-      "description": "Admin-enforced account suspension record",
-      "type": "object",
-      "properties": {
-        "targetUid": { "type": "string" },
-        "reason": { "type": "string" },
-        "bannedBy": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["targetUid", "reason", "bannedBy", "createdAt"]
     },
     "EmailLookupRecord": {
       "title": "EmailLookupRecord",
@@ -297,7 +273,6 @@
         "description": { "type": "string" },
         "screenshotData": { "type": "string" },
         "status": { "type": "string", "enum": ["pending", "in_review", "resolved", "dismissed"] },
-        "adminNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -305,7 +280,7 @@
     },
     "SupportTicket": {
       "title": "SupportTicket",
-      "description": "Technical support request ticket with admin replies",
+      "description": "Technical support request ticket owned by user",
       "type": "object",
       "properties": {
         "trackingCode": { "type": "string" },
@@ -325,7 +300,7 @@
     },
     "SupportTicketReply": {
       "title": "SupportTicketReply",
-      "description": "Message reply inside a support ticket",
+      "description": "User reply message inside a support ticket",
       "type": "object",
       "properties": {
         "ticketId": { "type": "string" },
@@ -336,22 +311,6 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ticketId", "senderId", "senderName", "fromAdmin", "body", "createdAt"]
-    },
-    "AppAnnouncement": {
-      "title": "AppAnnouncement",
-      "description": "Official Sham AI announcement or app update published by admin",
-      "type": "object",
-      "properties": {
-        "title": { "type": "string" },
-        "body": { "type": "string" },
-        "kind": { "type": "string", "enum": ["announcement", "update"] },
-        "versionName": { "type": "string" },
-        "downloadUrl": { "type": "string" },
-        "sha256": { "type": "string" },
-        "authorId": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["title", "body", "kind", "authorId", "createdAt"]
     }
   },
   "firestore": {
@@ -382,14 +341,6 @@
     "/users/{userId}/merchant_records/{recordId}": {
       "schema": { "$ref": "#/entities/SyncedMerchantRecord" },
       "description": "Owner-only synced merchant records"
-    },
-    "/admins/{adminUid}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Admin role registry (bootstrapped admin only)"
-    },
-    "/banned_users/{targetUid}": {
-      "schema": { "$ref": "#/entities/BannedUserRecord" },
-      "description": "Suspended accounts enforced across Sham Chat, Reports, and Support"
     },
     "/email_lookup/{emailHash}": {
       "schema": { "$ref": "#/entities/EmailLookupRecord" },
@@ -433,11 +384,7 @@
     },
     "/support_tickets/{ticketId}/replies/{replyId}": {
       "schema": { "$ref": "#/entities/SupportTicketReply" },
-      "description": "Replies on support tickets"
-    },
-    "/app_announcements/{announcementId}": {
-      "schema": { "$ref": "#/entities/AppAnnouncement" },
-      "description": "Admin-published announcements and official updates"
+      "description": "User replies on support tickets"
     }
   }
 }

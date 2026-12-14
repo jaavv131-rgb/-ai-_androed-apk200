@@ -4,8 +4,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SyncedContactEntity
-import com.example.data.remote.AppAnnouncementDto
-import com.example.data.remote.BannedUserDto
 import com.example.data.remote.BlockRecordDto
 import com.example.data.remote.ChatDirectoryProfileDto
 import com.example.data.remote.ShamChatMessageDto
@@ -49,9 +47,6 @@ class ShamCommunityViewModel(
     private val settingsStore = container.settingsStore
     private val dao = container.dao
     private val context = container.appContext
-
-    private val _isAdmin = MutableStateFlow(false)
-    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
 
     private val _myUserProfile = MutableStateFlow<UserProfileDto?>(null)
     val myUserProfile: StateFlow<UserProfileDto?> = _myUserProfile.asStateFlow()
@@ -117,22 +112,6 @@ class ShamCommunityViewModel(
     private val _activeTicketReplies = MutableStateFlow<List<SupportReplyDto>>(emptyList())
     val activeTicketReplies: StateFlow<List<SupportReplyDto>> = _activeTicketReplies.asStateFlow()
 
-    private val _announcements = MutableStateFlow<List<AppAnnouncementDto>>(emptyList())
-    val announcements: StateFlow<List<AppAnnouncementDto>> = _announcements.asStateFlow()
-
-    // Admin Dashboard state
-    private val _adminUsers = MutableStateFlow<List<UserProfileDto>>(emptyList())
-    val adminUsers: StateFlow<List<UserProfileDto>> = _adminUsers.asStateFlow()
-
-    private val _adminBannedUsers = MutableStateFlow<List<BannedUserDto>>(emptyList())
-    val adminBannedUsers: StateFlow<List<BannedUserDto>> = _adminBannedUsers.asStateFlow()
-
-    private val _adminReports = MutableStateFlow<List<UserReportDto>>(emptyList())
-    val adminReports: StateFlow<List<UserReportDto>> = _adminReports.asStateFlow()
-
-    private val _adminTickets = MutableStateFlow<List<SupportTicketDto>>(emptyList())
-    val adminTickets: StateFlow<List<SupportTicketDto>> = _adminTickets.asStateFlow()
-
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -162,7 +141,6 @@ class ShamCommunityViewModel(
         viewModelScope.launch {
             contactsRepo.ensureProfileAndDirectoryBootstrapped()
             repo.cleanupExpiredOwnerStatuses()
-            _isAdmin.value = repo.checkIsAdmin()
             ShamNotificationHelper.syncFcmTokenIfSignedIn(context)
             ShamNotificationHelper.scheduleBackgroundSync(context)
         }
@@ -179,7 +157,6 @@ class ShamCommunityViewModel(
         viewModelScope.launch { repo.observeSharedStatuses().collect { _sharedStatuses.value = it } }
         viewModelScope.launch { repo.observeMyReports().collect { _myReports.value = it } }
         viewModelScope.launch { repo.observeMySupportTickets().collect { _mySupportTickets.value = it } }
-        viewModelScope.launch { repo.observeAnnouncements().collect { _announcements.value = it } }
     }
 
     fun clearBanner() {
@@ -783,94 +760,11 @@ class ShamCommunityViewModel(
         }
     }
 
-    fun sendTicketReply(ticketId: String, body: String, asAdmin: Boolean) {
+    fun sendTicketReply(ticketId: String, body: String) {
         if (body.isBlank()) return
         viewModelScope.launch {
-            repo.addSupportTicketReply(ticketId, body, asAdmin)
+            repo.addSupportTicketReply(ticketId, body)
                 .onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
-    // --- Admin Panel ---
-    fun refreshAdminDashboard() {
-        if (!_isAdmin.value) return
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                repo.adminFetchAllUsers().onSuccess { _adminUsers.value = it }
-                repo.adminFetchBannedUsers().onSuccess { _adminBannedUsers.value = it }
-                repo.adminFetchAllReports().onSuccess { _adminReports.value = it }
-                repo.adminFetchAllTickets().onSuccess { _adminTickets.value = it }
-            } catch (e: CancellationException) {
-                throw e
-            } finally {
-                _isBusy.value = false
-            }
-        }
-    }
-
-    fun adminBanUser(targetUid: String, reason: String) {
-        if (!_isAdmin.value) return
-        viewModelScope.launch {
-            repo.adminBanUser(targetUid, reason).onSuccess {
-                _statusBanner.value = "تم حظر الحساب من الخدمات المجتمعية."
-                refreshAdminDashboard()
-            }.onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
-    fun adminUnbanUser(targetUid: String) {
-        if (!_isAdmin.value) return
-        viewModelScope.launch {
-            repo.adminUnbanUser(targetUid).onSuccess {
-                _statusBanner.value = "تم إلغاء حظر الحساب."
-                refreshAdminDashboard()
-            }.onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
-    fun adminUpdateReport(reportId: String, status: String, note: String) {
-        if (!_isAdmin.value) return
-        viewModelScope.launch {
-            repo.adminUpdateReportStatus(reportId, status, note).onSuccess {
-                _statusBanner.value = "تم تحديث حالة البلاغ."
-                refreshAdminDashboard()
-            }.onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
-    fun adminDeleteReportedContent(targetType: String, targetId: String) {
-        if (!_isAdmin.value) return
-        viewModelScope.launch {
-            repo.adminDeleteReportedContent(targetType, targetId).onSuccess {
-                _statusBanner.value = "تم حذف المحتوى المخالف."
-            }.onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
-    fun adminUpdateTicketStatus(ticketId: String, status: String) {
-        if (!_isAdmin.value) return
-        viewModelScope.launch {
-            repo.adminUpdateTicketStatus(ticketId, status).onSuccess {
-                _statusBanner.value = "تم تحديث حالة التذكرة."
-                refreshAdminDashboard()
-            }.onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
-    fun adminPublishAnnouncement(
-        title: String,
-        body: String,
-        kind: String,
-        versionName: String?,
-        downloadUrl: String?,
-        sha256: String?
-    ) {
-        if (!_isAdmin.value || title.isBlank() || body.isBlank()) return
-        viewModelScope.launch {
-            repo.adminPublishAnnouncement(title, body, kind, versionName, downloadUrl, sha256).onSuccess {
-                _statusBanner.value = "تم نشر الإعلان/التحديث الرسمي لجميع المستخدمين."
-            }.onFailure { _statusBanner.value = it.localizedMessage }
         }
     }
 }

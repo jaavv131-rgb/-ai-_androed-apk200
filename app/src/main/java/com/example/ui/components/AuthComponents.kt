@@ -6,27 +6,38 @@ import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -50,6 +62,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
+import com.example.ui.theme.ShamError
 import com.example.ui.theme.ShamObsidian
 import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
@@ -262,7 +275,7 @@ fun GoogleSignInButton(
         } else {
             Icon(Icons.Outlined.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text("المتابعة بحساب Google", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.guest_sign_in_google_cta), style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -273,12 +286,10 @@ fun AccountStatusCard(
     displayName: String?,
     photoUrl: String? = null,
     avatarBase64: String? = null,
-    userPhone: String? = null,
-    isSignedIn: Boolean = !userEmail.isNullOrBlank() || !userPhone.isNullOrBlank(),
+    isSignedIn: Boolean = !userEmail.isNullOrBlank(),
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
     onAuthSuccess: () -> Unit,
-    onOpenAuthPortal: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -297,10 +308,7 @@ fun AccountStatusCard(
     ShamGlassCard(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (isSignedIn) {
-                val primaryContact = listOfNotNull(
-                    userEmail?.takeIf { it.isNotBlank() },
-                    userPhone?.takeIf { it.isNotBlank() }
-                ).joinToString(" • ").ifBlank { "حساب Sham AI موثّق" }
+                val primaryContact = userEmail?.takeIf { it.isNotBlank() } ?: "حساب Google موثّق"
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +335,7 @@ fun AccountStatusCard(
                     } else {
                         ShamGlowIconBox(
                             icon = Icons.Outlined.CloudDone,
-                            contentDescription = "متصل بحساب Sham AI",
+                            contentDescription = "متصل بحساب Google",
                             boxSize = 44.dp,
                             iconTint = ShamEmerald
                         )
@@ -356,12 +364,12 @@ fun AccountStatusCard(
                 }
             } else {
                 Text(
-                    "الوضع الحالي: ضيف (حفظ محلي على الجهاز فقط)",
+                    stringResource(R.string.guest_mode_badge),
                     style = MaterialTheme.typography.titleMedium,
                     color = ShamSilverBright
                 )
                 Text(
-                    "اختر طريقة التسجيل أو الدخول المناسبة لك: Google أو رقم الهاتف أو البريد الإلكتروني.",
+                    "سجّل الدخول بحساب Google لفتح جميع المزايا المتقدمة والمزامنة السحابية.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ShamSilverMuted
                 )
@@ -373,21 +381,131 @@ fun AccountStatusCard(
                     onAuthError = { errorMsg = it },
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (onOpenAuthPortal != null) {
-                    OutlinedButton(
-                        onClick = onOpenAuthPortal,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("open_auth_portal_button")
-                    ) {
-                        Text("الدخول برقم الهاتف أو البريد / إنشاء حساب")
-                    }
-                }
                 errorMsg?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = ShamWarning)
                 }
             }
         }
     }
+}
+
+@Composable
+fun GuestSignedInRequiredScreen(
+    featureTitle: String,
+    onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+    var authError by remember { mutableStateOf<String?>(null) }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxSize()
+            .padding(20.dp)
+            .testTag("guest_feature_locked_screen")
+    ) {
+        ShamGlassCard(modifier = Modifier.widthIn(max = 520.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("guest_locked_back_btn")) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع", tint = ShamSilverBright)
+                    }
+                    ShamGlowIconBox(
+                        icon = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        boxSize = 40.dp,
+                        iconTint = ShamWarning
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(featureTitle, style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
+                        Text(
+                            stringResource(R.string.guest_feature_locked_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ShamWarning
+                        )
+                    }
+                }
+
+                Text(
+                    stringResource(R.string.guest_feature_locked_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamSilverMuted
+                )
+
+                GoogleSignInButton(
+                    onAuthSuccess = {
+                        authError = null
+                        onAuthSuccess()
+                    },
+                    onAuthError = { authError = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedButton(
+                    onClick = onContinueAsGuest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("guest_locked_continue_chat_btn")
+                ) {
+                    Text("العودة للمحادثة النصية المجانية كزائر", color = ShamEmerald)
+                }
+
+                authError?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = ShamError)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GuestMigrationDialog(
+    guestChatCount: Int,
+    isBusy: Boolean,
+    onMigrate: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismissLater: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismissLater() },
+        icon = { Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = ShamEmerald) },
+        title = { Text(stringResource(R.string.guest_migration_title), color = ShamSilverBright) },
+        text = {
+            Text(
+                "لديك $guestChatCount محادثة محلية محفوظة من جلسة الزائر. هل ترغب بنقلها ودمجها مع حساب Google الخاص بك أم تجاهلها وحذفها؟",
+                style = MaterialTheme.typography.bodySmall,
+                color = ShamSilverMuted
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onMigrate,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                modifier = Modifier.testTag("guest_migration_confirm_btn")
+            ) {
+                Text(stringResource(R.string.guest_migration_confirm))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    onClick = onDiscard,
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("guest_migration_discard_btn")
+                ) {
+                    Text(stringResource(R.string.guest_migration_discard), color = ShamError)
+                }
+            }
+        },
+        modifier = Modifier.testTag("guest_migration_dialog")
+    )
 }

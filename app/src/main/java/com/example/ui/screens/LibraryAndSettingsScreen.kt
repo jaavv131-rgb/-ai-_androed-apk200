@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -22,19 +23,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FontDownload
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +72,7 @@ import com.example.ui.theme.ShamError
 import com.example.ui.theme.ShamObsidian
 import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
+import com.example.ui.theme.ShamWarning
 import com.example.utils.PhoneControlHelper
 import com.example.utils.QrCodeHelper
 import com.example.utils.UpdateManager
@@ -90,6 +90,9 @@ fun LibraryScreen(
 ) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val isGuest = viewModel.isGuestMode
+
+    BackHandler(onBack = onBack)
 
     LazyColumn(
         modifier = modifier
@@ -103,7 +106,11 @@ fun LibraryScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("library_back_button")) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع", tint = ShamSilverBright)
                 }
-                Text("مكتبة المحادثات المحفوظة", style = MaterialTheme.typography.titleLarge, color = ShamSilverBright)
+                Text(
+                    text = if (isGuest) "محادثات جلسة الزائر" else "مكتبة المحادثات المحفوظة",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ShamSilverBright
+                )
             }
         }
         item {
@@ -146,16 +153,12 @@ fun LibraryScreen(
 fun SettingsAndSupportScreen(
     mainViewModel: MainAppViewModel,
     toolsViewModel: ToolsWorkspaceViewModel,
-    isAdmin: Boolean = false,
     onOpenFontsScreen: () -> Unit,
     onOpenMerchantScreen: () -> Unit,
     onOpenSupportCenter: () -> Unit = {},
     onOpenReportsCenter: () -> Unit = {},
-    onOpenAdminPanel: () -> Unit = {},
     onOpenAccountInfo: () -> Unit = {},
-    onOpenSignInMethods: () -> Unit = {},
     onOpenAuthPortal: () -> Unit = {},
-    onOpenVerificationAgent: () -> Unit = {},
     onAuthChanged: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -163,19 +166,19 @@ fun SettingsAndSupportScreen(
     val context = LocalContext.current
     val settings by mainViewModel.settings.collectAsStateWithLifecycle()
     val syncMessage by mainViewModel.syncMessage.collectAsStateWithLifecycle()
+    val guestLockPrompt by mainViewModel.guestLockPrompt.collectAsStateWithLifecycle()
     val auditLogs by mainViewModel.auditLogs.collectAsStateWithLifecycle()
     val releases by toolsViewModel.releases.collectAsStateWithLifecycle()
     val updateStatus by toolsViewModel.updateStatus.collectAsStateWithLifecycle()
-    val currentUser = Firebase.auth.currentUser
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
 
     var showWipeConfirm by remember { mutableStateOf(false) }
-    var manifestUrlInput by remember(settings.updateManifestUrl) { mutableStateOf(settings.updateManifestUrl) }
-    var devVersionName by remember { mutableStateOf("1.1.0") }
-    var devChangelog by remember { mutableStateOf("تحسينات سرعة وأدوات جديدة") }
 
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) toolsViewModel.inspectLocalApkUpdate(uri)
     }
+
+    BackHandler(onBack = onBack)
 
     Column(
         modifier = modifier
@@ -196,20 +199,34 @@ fun SettingsAndSupportScreen(
             userEmail = currentUser?.email,
             displayName = currentUser?.displayName,
             photoUrl = currentUser?.photoUrl?.toString(),
-            userPhone = currentUser?.phoneNumber,
             isSignedIn = currentUser != null,
             onSyncNow = { mainViewModel.syncNow() },
             onSignOut = onAuthChanged,
-            onAuthSuccess = onAuthChanged,
-            onOpenAuthPortal = onOpenAuthPortal
+            onAuthSuccess = onAuthChanged
         )
+
+        if (currentUser == null) {
+            OutlinedButton(
+                onClick = { mainViewModel.deleteGuestSessionAndChats() },
+                modifier = Modifier.fillMaxWidth().testTag("settings_delete_guest_session_btn")
+            ) {
+                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = ShamWarning, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.guest_delete_session_cta), color = ShamWarning)
+            }
+        }
 
         syncMessage?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
         }
+        guestLockPrompt?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = ShamWarning)
+        }
 
         ShamGlassCard(
-            onClick = onOpenAccountInfo,
+            onClick = {
+                if (currentUser == null) onOpenAuthPortal() else onOpenAccountInfo()
+            },
             modifier = Modifier.testTag("settings_open_account_info")
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -217,53 +234,14 @@ fun SettingsAndSupportScreen(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("معلومات الحساب والأمان", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-                    Text("تعديل الاسم، اسم المستخدم، البريد، الهاتف، كلمة المرور والأجهزة", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                    Text(
+                        if (currentUser == null) "سجّل الدخول بحساب Google لإدارة حسابك"
+                        else "تعديل الاسم، اسم المستخدم @، الصورة الشخصية والأجهزة",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShamSilverMuted
+                    )
                 }
-                Text("فتح", color = ShamEmerald, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-
-        ShamGlassCard(
-            onClick = onOpenSignInMethods,
-            modifier = Modifier.testTag("settings_open_sign_in_methods")
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                ShamUnifiedIcon(icon = Icons.Outlined.Link, contentDescription = null, boxSize = 34.dp, tint = ShamBlue)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("وسائل تسجيل الدخول", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-                    Text("إضافة أو ربط أو فصل Google ورقم الهاتف والبريد الإلكتروني", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
-                }
-                Text("فتح", color = ShamBlue, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-
-        ShamGlassCard(
-            onClick = onOpenVerificationAgent,
-            modifier = Modifier.testTag("settings_open_verification_agent")
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                ShamUnifiedIcon(icon = Icons.Outlined.VerifiedUser, contentDescription = null, boxSize = 34.dp, tint = ShamEmerald)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("وكيل التحقق (Sham Verification Agent)", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-                    Text("الاتصال بـ Sham OTP Agent وخادم التحقق، آخر الطلبات، واختبار الاتصال", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
-                }
-                Text("إدارة", color = ShamEmerald, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-
-        if (isAdmin) {
-            ShamGlassCard(onClick = onOpenAdminPanel) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    ShamUnifiedIcon(icon = Icons.Outlined.AdminPanelSettings, contentDescription = null, boxSize = 34.dp, tint = ShamEmerald)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("لوحة إدارة Sham AI", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
-                        Text("إدارة المستخدمين، البلاغات، الدعم الفني، والتحديثات", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
-                    }
-                    Text("فتح", color = ShamEmerald, style = MaterialTheme.typography.labelLarge)
-                }
+                Text(if (currentUser == null) "دخول" else "فتح", color = ShamEmerald, style = MaterialTheme.typography.labelLarge)
             }
         }
 
@@ -308,7 +286,12 @@ fun SettingsAndSupportScreen(
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text("وضع التجار (Sham للتجار)", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-                            Text("المبيعات، الفواتير، المخزون، الديون", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                            Text(
+                                if (currentUser == null) "يتطلب تسجيل الدخول بحساب Google"
+                                else "المبيعات، الفواتير، المخزون، الديون",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ShamSilverMuted
+                            )
                         }
                     }
                     Switch(
@@ -317,7 +300,7 @@ fun SettingsAndSupportScreen(
                         modifier = Modifier.testTag("toggle_merchant_mode")
                     )
                 }
-                if (settings.merchantModeEnabled) {
+                if (settings.merchantModeEnabled && currentUser != null) {
                     Button(
                         onClick = onOpenMerchantScreen,
                         colors = ButtonDefaults.buttonColors(containerColor = ShamBlue),
@@ -333,50 +316,26 @@ fun SettingsAndSupportScreen(
             }
         }
 
-        // Updates & Developer APK Management
+        // Local Standalone App Version & APK Signature Check
         ShamGlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.SystemUpdate, contentDescription = null, tint = ShamEmerald)
-                    Text("التحديثات وإدارة حزم APK (${UpdateManager.currentVersionSummary()})", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-                }
-                OutlinedTextField(
-                    value = manifestUrlInput,
-                    onValueChange = { manifestUrlInput = it },
-                    label = { Text("رابط بيان التحديثات (HTTPS JSON)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { toolsViewModel.checkManifestUpdate(manifestUrlInput) },
-                        colors = ButtonDefaults.buttonColors(containerColor = ShamBlue),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("فحص التحديثات") }
-                    OutlinedButton(
-                        onClick = { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("فحص وتثبيت APK") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = devVersionName, onValueChange = { devVersionName = it }, label = { Text("إصدار المطور") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = devChangelog, onValueChange = { devChangelog = it }, label = { Text("سجل التغييرات") }, modifier = Modifier.weight(1f))
+                    Text("إصدار التطبيق وفحص APK المحلي (${UpdateManager.currentVersionSummary()})", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
                 }
                 OutlinedButton(
-                    onClick = { toolsViewModel.addDeveloperRelease(devVersionName, 2, devChangelog, "", "") },
+                    onClick = { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("تسجيل إصدار في سجل المطور") }
+                ) { Text("فحص توقيع وبصمة ملف APK من الجهاز") }
 
                 updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ShamEmerald) }
-                releases.take(3).forEach { rel ->
+                releases.filter { it.localApkPath.isNotBlank() }.take(3).forEach { rel ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text("v${rel.versionName} — ${if (rel.signatureVerified) "توقيع موثّق" else "بانتظار التحقق"}", style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
                             Text(rel.changelog, style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
                         }
-                        if (rel.localApkPath.isNotBlank() || rel.downloadUrl.startsWith("https://")) {
-                            TextButton(onClick = { toolsViewModel.installRelease(rel) }) { Text("تثبيت") }
-                        }
+                        TextButton(onClick = { toolsViewModel.installRelease(rel) }) { Text("تثبيت") }
                     }
                 }
             }
@@ -459,7 +418,7 @@ fun SettingsAndSupportScreen(
         AlertDialog(
             onDismissRequest = { showWipeConfirm = false },
             title = { Text("تأكيد مسح البيانات المحلية") },
-            text = { Text("سيتم حذف المحادثات والملاحظات والتذكيرات وكلمات المرور وسجل المتصفح من هذا الجهاز. هل أنت متأكد؟") },
+            text = { Text("سيتم حذف المحادثات والملاحظات والتذكيرات وسجل المتصفح من هذا الجهاز. هل أنت متأكد؟") },
             confirmButton = {
                 TextButton(onClick = {
                     showWipeConfirm = false

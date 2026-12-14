@@ -17,7 +17,6 @@ import com.example.di.ShamContainer
 import com.example.service.ShamNotificationHelper
 import com.example.ui.components.ShamIntroSplashOverlay
 import com.example.ui.components.ShamUnifiedIcon
-import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AgentsHubScreen
 import com.example.ui.screens.SupportAndReportsScreen
 import com.example.ui.theme.ShamAITheme
@@ -186,7 +185,7 @@ class ComprehensiveUpgradeRobolectricTest {
     @Test
     fun `Social Manager requires explicit confirmation before publishing or deleting`() {
         val container = ShamContainer(context)
-        val vm = ToolsWorkspaceViewModel(container, currentUserId = null)
+        val vm = ToolsWorkspaceViewModel(container, currentUserId = "test_user_uid")
 
         assertNull(vm.pendingSocialConfirmation.value)
         vm.requestSocialConfirmation(
@@ -237,23 +236,6 @@ class ComprehensiveUpgradeRobolectricTest {
     }
 
     @Test
-    fun `AdminPanelScreen blocks non-admin accounts cleanly`() {
-        val container = ShamContainer(context)
-        val communityVm = ShamCommunityViewModel(container, currentUserId = null)
-
-        composeRule.setContent {
-            ShamAITheme {
-                AdminPanelScreen(
-                    viewModel = communityVm,
-                    onBack = {}
-                )
-            }
-        }
-
-        composeRule.onNodeWithText("صلاحية غير متوفرة").assertIsDisplayed()
-    }
-
-    @Test
     fun `SupportAndReportsScreen displays WhatsApp support and scannable QR code section`() {
         val container = ShamContainer(context)
         val communityVm = ShamCommunityViewModel(container, currentUserId = null)
@@ -274,7 +256,7 @@ class ComprehensiveUpgradeRobolectricTest {
     }
 
     @Test
-    fun `AgentsHubScreen hides Maps and exposes Sham Chat and Support`() {
+    fun `AgentsHubScreen hides Maps and Admin and Verification agents while exposing Sham Chat and Support`() {
         val container = ShamContainer(context)
         val mainVm = MainAppViewModel(container, currentUserId = null)
         var navigatedRoute: String? = null
@@ -283,7 +265,6 @@ class ComprehensiveUpgradeRobolectricTest {
             ShamAITheme {
                 AgentsHubScreen(
                     viewModel = mainVm,
-                    isAdmin = false,
                     onNavigate = { navigatedRoute = it },
                     onBack = {}
                 )
@@ -292,6 +273,8 @@ class ComprehensiveUpgradeRobolectricTest {
 
         composeRule.onNodeWithTag("agents_grid").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_maps").assertDoesNotExist()
+        composeRule.onNodeWithTag("agent_admin").assertDoesNotExist()
+        composeRule.onNodeWithTag("agent_verification").assertDoesNotExist()
         composeRule.onNodeWithTag("agent_sham_chat").performScrollTo().performClick()
         assertEquals("sham_chat", navigatedRoute)
     }

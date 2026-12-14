@@ -19,9 +19,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
-import com.example.data.remote.OtpDeliveryPushEvent
-import com.example.data.remote.VerificationDeliveryEventsBus
-import com.example.data.remote.VerificationRequestStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
@@ -194,20 +191,6 @@ class ShamMessagingService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         val data = message.data
         val kind = data["kind"] ?: "chat"
-        if (kind == "otp_delivery_status") {
-            val reqId = data["requestId"].orEmpty().trim()
-            if (reqId.isNotBlank()) {
-                VerificationDeliveryEventsBus.publish(
-                    OtpDeliveryPushEvent(
-                        requestId = reqId,
-                        dispatchId = data["dispatchId"].orEmpty().trim(),
-                        status = VerificationRequestStatus.fromKey(data["status"]),
-                        message = data["message"].orEmpty().take(180)
-                    )
-                )
-            }
-            return
-        }
         val rawTitle = message.notification?.title ?: data["title"] ?: "Sham AI"
         val rawBody = message.notification?.body ?: data["body"] ?: "لديك إشعار جديد"
         val channel = if (kind == "support" || kind == "report") {

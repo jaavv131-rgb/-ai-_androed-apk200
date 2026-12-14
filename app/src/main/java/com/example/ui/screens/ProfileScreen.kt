@@ -12,14 +12,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Person
@@ -44,9 +42,9 @@ import com.example.ai.ShamModelTier
 import com.example.ui.components.AccountStatusCard
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.components.ShamGlowIconBox
-import com.example.ui.components.UnverifiedPhoneEditorCard
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
+import com.example.ui.theme.ShamError
 import com.example.ui.theme.ShamObsidian
 import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
@@ -65,10 +63,7 @@ fun ProfileScreen(
     onOpenLibrary: () -> Unit,
     onOpenShamChat: () -> Unit = {},
     onOpenSupport: () -> Unit = {},
-    onOpenAdminPanel: () -> Unit = {},
     onOpenAccountInfo: () -> Unit = {},
-    onOpenSignInMethods: () -> Unit = {},
-    onOpenAuthPortal: () -> Unit = {},
     onAuthChanged: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -76,12 +71,9 @@ fun ProfileScreen(
     val settings by mainViewModel.settings.collectAsStateWithLifecycle()
     val conversations by mainViewModel.conversations.collectAsStateWithLifecycle()
     val syncMessage by mainViewModel.syncMessage.collectAsStateWithLifecycle()
-    val isAdmin = communityViewModel?.isAdmin?.collectAsStateWithLifecycle()?.value ?: false
-    val announcements = communityViewModel?.announcements?.collectAsStateWithLifecycle()?.value ?: emptyList()
     val myUserProfile = communityViewModel?.myUserProfile?.collectAsStateWithLifecycle()?.value
     val myDirectoryProfile = communityViewModel?.myProfile?.collectAsStateWithLifecycle()?.value
     val communityBanner = communityViewModel?.statusBanner?.collectAsStateWithLifecycle()?.value
-    val isBusy = communityViewModel?.isBusy?.collectAsStateWithLifecycle()?.value ?: false
     val selectedTier = ShamModelTier.fromKey(settings.selectedModelKey)
     val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
     val waUrl = stringResource(R.string.support_whatsapp_url)
@@ -117,13 +109,24 @@ fun ProfileScreen(
             displayName = myUserProfile?.displayName?.takeIf { it.isNotBlank() } ?: currentUser?.displayName,
             photoUrl = currentUser?.photoUrl?.toString(),
             avatarBase64 = myDirectoryProfile?.avatarBase64,
-            userPhone = currentUser?.phoneNumber ?: myUserProfile?.phoneNumber,
             isSignedIn = currentUser != null,
             onSyncNow = { mainViewModel.syncNow() },
             onSignOut = onAuthChanged,
-            onAuthSuccess = onAuthChanged,
-            onOpenAuthPortal = onOpenAuthPortal
+            onAuthSuccess = onAuthChanged
         )
+
+        if (currentUser == null) {
+            OutlinedButton(
+                onClick = { mainViewModel.deleteGuestSessionAndChats() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_delete_guest_session_btn")
+            ) {
+                Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = ShamError)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.guest_delete_session_cta), color = ShamError)
+            }
+        }
 
         ShamGlassCard(
             onClick = onOpenAccountInfo,
@@ -145,7 +148,7 @@ fun ProfileScreen(
                     val subtitle = buildString {
                         val uname = myUserProfile?.username
                         if (!uname.isNullOrBlank()) append("@$uname • ")
-                        append("الاسم، الصورة، اسم المستخدم، البريد، الهاتف والأجهزة")
+                        append("الاسم، الصورة، اسم المستخدم، وأمان الأجهزة")
                     }
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
                 }
@@ -153,54 +156,8 @@ fun ProfileScreen(
             }
         }
 
-        ShamGlassCard(
-            onClick = onOpenSignInMethods,
-            modifier = Modifier.testTag("profile_open_sign_in_methods")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ShamGlowIconBox(
-                    icon = Icons.Outlined.Link,
-                    contentDescription = "وسائل تسجيل الدخول",
-                    boxSize = 36.dp,
-                    iconTint = ShamBlue
-                )
-                Column(Modifier.weight(1f)) {
-                    Text("وسائل تسجيل الدخول", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-                    Text("ربط أو فصل Google ورقم الهاتف والبريد وكلمة المرور", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
-                }
-                Text("فتح", color = ShamBlue, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-
         (communityBanner ?: syncMessage)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
-        }
-
-        if (currentUser != null && communityViewModel != null) {
-            UnverifiedPhoneEditorCard(
-                userProfile = myUserProfile,
-                directoryProfile = myDirectoryProfile,
-                isBusy = isBusy,
-                onSavePhone = communityViewModel::saveMyPhone,
-                onDeletePhone = communityViewModel::deleteMyPhone
-            )
-        }
-
-        if (announcements.isNotEmpty()) {
-            val latest = announcements.first()
-            ShamGlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ShamGlowIconBox(icon = Icons.Outlined.Campaign, contentDescription = null, boxSize = 36.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(latest.title, style = MaterialTheme.typography.titleSmall, color = ShamEmerald)
-                        Text(latest.body, style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
-                    }
-                }
-            }
         }
 
         ShamGlassCard {
@@ -279,17 +236,6 @@ fun ProfileScreen(
                         Icon(Icons.Outlined.SupportAgent, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text("واتساب الدعم")
-                    }
-                }
-                if (isAdmin) {
-                    Button(
-                        onClick = onOpenAdminPanel,
-                        colors = ButtonDefaults.buttonColors(containerColor = ShamBlue, contentColor = ShamSilverBright),
-                        modifier = Modifier.fillMaxWidth().testTag("profile_open_admin_panel")
-                    ) {
-                        Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("فتح لوحة إدارة Sham AI")
                     }
                 }
             }

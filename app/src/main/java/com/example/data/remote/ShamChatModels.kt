@@ -175,27 +175,3 @@ data class SupportReplyDto(
     val body: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
-
-@Keep
-@IgnoreExtraProperties
-data class AppAnnouncementDto(
-    @DocumentId val id: String = "",
-    val title: String = "",
-    val body: String = "",
-    val kind: String = "announcement", // announcement | update
-    val versionName: String? = null,
-    val downloadUrl: String? = null,
-    val sha256: String? = null,
-    val authorId: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
-data class BannedUserDto(
-    @DocumentId val id: String = "",
-    val targetUid: String = "",
-    val reason: String = "",
-    val bannedBy: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
-)

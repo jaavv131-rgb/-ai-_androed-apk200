@@ -26,21 +26,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isBootstrappedAdmin() {
-      return isSignedIn() &&
-             request.auth.token.email_verified == true &&
-             request.auth.token.email == 'kkkbkbjbgvvhbh@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedAdmin() ||
-             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-    }
-
-    function isBannedUser() {
-      return isSignedIn() && exists(/databases/$(database)/documents/banned_users/$(request.auth.uid));
-    }
-
     function isNotBlockedPair(uidA, uidB) {
       return !exists(/databases/$(database)/documents/blocks/$(uidA + '__' + uidB)) &&
              !exists(/databases/$(database)/documents/blocks/$(uidB + '__' + uidA));
@@ -64,7 +49,7 @@ service cloud.firestore {
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
              (!('phoneCountryCode' in data) || (data.phoneCountryCode is string && data.phoneCountryCode.size() <= 10)) &&
              (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 24)) &&
-             (!('phoneVerified' in data) || (data.phoneVerified is bool && (!data.phoneVerified || ('phoneNumber' in data && request.auth.token.phone_number == data.phoneNumber)))) &&
+             (!('phoneVerified' in data) || (data.phoneVerified is bool && !data.phoneVerified)) &&
              (!('minSessionEpoch' in data) || (data.minSessionEpoch is int && data.minSessionEpoch >= 0 && data.minSessionEpoch <= 1000000000)) &&
              (!('hideNotificationPreview' in data) || data.hideNotificationPreview is bool) &&
              (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
@@ -219,10 +204,10 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // --- Users Private Subtree ---
+    // --- Users Private Subtree (Owner-only) ---
     match /users/{userId} {
-      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
-      allow list: if isAdmin();
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -335,31 +320,11 @@ service cloud.firestore {
       }
     }
 
-    // --- Admin & Bans ---
-    match /admins/{adminUid} {
-      allow get: if isOwner(adminUid) || isAdmin();
-      allow list: if isAdmin();
-      allow create, update, delete: if isBootstrappedAdmin() && isValidId(adminUid);
-    }
-
-    match /banned_users/{targetUid} {
-      allow get: if isOwner(targetUid) || isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-                               isValidId(targetUid) &&
-                               incoming().targetUid == targetUid &&
-                               incoming().reason is string && incoming().reason.size() >= 1 && incoming().reason.size() <= 400 &&
-                               incoming().bannedBy == request.auth.uid &&
-                               incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow delete: if isAdmin() && isValidId(targetUid);
-    }
-
     // --- Privacy-Preserving Email, Phone & Username Hash Lookups (Anti-Duplicate Ownership) ---
     match /email_lookup/{emailHash} {
-      allow get: if isSignedIn() && !isBannedUser() && isValidId(emailHash);
+      allow get: if isSignedIn() && isValidId(emailHash);
       allow list: if false;
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(emailHash) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'updatedAt']) &&
@@ -367,7 +332,6 @@ service cloud.firestore {
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow update: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(emailHash) &&
                        existing().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
@@ -375,14 +339,13 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
     }
 
     match /phone_lookup/{phoneHash} {
-      allow get: if isSignedIn() && !isBannedUser() && isValidId(phoneHash);
+      allow get: if isSignedIn() && isValidId(phoneHash);
       allow list: if false;
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(phoneHash) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'updatedAt']) &&
@@ -390,7 +353,6 @@ service cloud.firestore {
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow update: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(phoneHash) &&
                        existing().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
@@ -398,14 +360,13 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
     }
 
     match /username_lookup/{usernameHash} {
-      allow get: if isSignedIn() && !isBannedUser() && isValidId(usernameHash);
+      allow get: if isSignedIn() && isValidId(usernameHash);
       allow list: if false;
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(usernameHash) &&
                        incoming().keys().hasAll(['userId', 'usernameLower', 'displayName', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'usernameLower', 'displayName', 'updatedAt']) &&
@@ -414,7 +375,6 @@ service cloud.firestore {
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
       allow update: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(usernameHash) &&
                        existing().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'usernameLower', 'displayName', 'updatedAt']) &&
@@ -424,33 +384,30 @@ service cloud.firestore {
                        isValidUsernameLowerStr(incoming().usernameLower) &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
     }
 
     // --- PII-Free Sham Chat Directory & Privacy ---
     match /chat_directory/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && !isBannedUser() && (isAdmin() || request.query.limit <= 20);
+      allow list: if isSignedIn() && request.query.limit <= 20;
 
       allow create: if isOwner(userId) &&
-                       !isBannedUser() &&
                        isValidId(userId) &&
                        isValidChatDirectory(incoming(), userId);
 
       allow update: if isOwner(userId) &&
-                       !isBannedUser() &&
                        isValidId(userId) &&
                        isValidChatDirectory(incoming(), userId) &&
                        incoming().userId == existing().userId;
 
-      allow delete: if isOwner(userId) || isAdmin();
+      allow delete: if isOwner(userId);
     }
 
     // --- Silent Block Registry (blocked user cannot inspect or be notified) ---
     match /blocks/{blockId} {
-      allow get, list: if isSignedIn() && (existing().blockerUid == request.auth.uid || isAdmin());
+      allow get, list: if isSignedIn() && existing().blockerUid == request.auth.uid;
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(blockId) &&
                        incoming().keys().hasAll(['blockerUid', 'blockedUid', 'blockedName', 'createdAt']) &&
                        incoming().keys().hasOnly(['blockerUid', 'blockedUid', 'blockedName', 'createdAt']) &&
@@ -465,10 +422,9 @@ service cloud.firestore {
 
     // --- Sham Chat Threads & Messages ---
     match /sham_chats/{chatId} {
-      allow get, list: if isSignedIn() && (request.auth.uid in existing().participantIds || isAdmin());
+      allow get, list: if isSignedIn() && request.auth.uid in existing().participantIds;
 
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(chatId) &&
                        request.auth.uid in incoming().participantIds &&
                        request.auth.uid in incoming().adminIds &&
@@ -486,9 +442,8 @@ service cloud.firestore {
                        );
 
       allow update: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(chatId) &&
-                       (request.auth.uid in existing().participantIds || isAdmin()) &&
+                       request.auth.uid in existing().participantIds &&
                        isValidShamChat(incoming()) &&
                        incoming().chatType == existing().chatType &&
                        incoming().createdAt == existing().createdAt &&
@@ -500,16 +455,13 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid in existing().adminIds);
+      allow delete: if isSignedIn() && request.auth.uid in existing().adminIds;
 
       match /messages/{messageId} {
-        allow get, list: if isSignedIn() && (
-          request.auth.uid in get(/databases/$(database)/documents/sham_chats/$(chatId)).data.participantIds ||
-          isAdmin()
-        );
+        allow get, list: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/sham_chats/$(chatId)).data.participantIds;
 
         allow create: if isSignedIn() &&
-                         !isBannedUser() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().senderId == request.auth.uid &&
@@ -524,7 +476,6 @@ service cloud.firestore {
                          );
 
         allow update: if isSignedIn() &&
-                         !isBannedUser() &&
                          isValidShamChatMessage(incoming(), chatId) &&
                          incoming().chatId == existing().chatId &&
                          incoming().senderId == existing().senderId &&
@@ -535,15 +486,14 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['deliveredTo', 'readBy', 'reactions', 'updatedAt'])
                          );
 
-        allow delete: if isAdmin() || (isSignedIn() && existing().senderId == request.auth.uid);
+        allow delete: if isSignedIn() && existing().senderId == request.auth.uid;
       }
     }
 
     // --- 24h Sham Statuses (no public feed/comments) ---
     match /sham_statuses/{statusId} {
-      allow get: if isSignedIn() && !isBannedUser() && (
+      allow get: if isSignedIn() && (
         existing().ownerId == request.auth.uid ||
-        isAdmin() ||
         (
           existing().expiresAt > request.time &&
           isNotBlockedPair(existing().ownerId, request.auth.uid) &&
@@ -558,9 +508,8 @@ service cloud.firestore {
         )
       );
 
-      allow list: if isSignedIn() && !isBannedUser() && (
+      allow list: if isSignedIn() && (
         existing().ownerId == request.auth.uid ||
-        isAdmin() ||
         (
           ('allowedViewerIds' in existing()) &&
           request.auth.uid in existing().allowedViewerIds
@@ -568,13 +517,11 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(statusId) &&
                        incoming().ownerId == request.auth.uid &&
                        isValidShamStatus(incoming());
 
       allow update: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(statusId) &&
                        isValidShamStatus(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
@@ -584,15 +531,14 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'viewerNames'])
                        );
 
-      allow delete: if isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
+      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
     }
 
-    // --- Safety & Technical Reports ---
+    // --- Safety & Technical Reports (Owner read/create only) ---
     match /reports/{reportId} {
-      allow get, list: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+      allow get, list: if isSignedIn() && existing().reporterId == request.auth.uid;
 
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(reportId) &&
                        incoming().reporterId == request.auth.uid &&
                        incoming().reporterName is string && incoming().reporterName.size() >= 1 && incoming().reporterName.size() <= 80 &&
@@ -606,21 +552,14 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow update: if isAdmin() &&
-                       incoming().reporterId == existing().reporterId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().status in ['pending', 'in_review', 'resolved', 'dismissed'] &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-
-      allow delete: if isAdmin();
+      allow update, delete: if false;
     }
 
-    // --- Technical Support Tickets & Replies ---
+    // --- Technical Support Tickets & Replies (Owner-scoped only) ---
     match /support_tickets/{ticketId} {
-      allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow get, list: if isSignedIn() && existing().userId == request.auth.uid;
 
       allow create: if isSignedIn() &&
-                       !isBannedUser() &&
                        isValidId(ticketId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80 &&
@@ -635,56 +574,31 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       allow update: if isSignedIn() &&
+                       existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
+                       incoming().status == existing().status &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       (
-                         isAdmin() ||
-                         (
-                           existing().userId == request.auth.uid &&
-                           incoming().status == existing().status &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['lastReplyPreview', 'updatedAt'])
-                         )
-                       );
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastReplyPreview', 'updatedAt']);
 
-      allow delete: if isAdmin();
+      allow delete: if false;
 
       match /replies/{replyId} {
-        allow get, list: if isSignedIn() && (
-          get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid ||
-          isAdmin()
-        );
+        allow get, list: if isSignedIn() &&
+          get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid;
 
         allow create: if isSignedIn() &&
-                         !isBannedUser() &&
                          isValidId(replyId) &&
                          incoming().ticketId == ticketId &&
                          incoming().senderId == request.auth.uid &&
                          incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 80 &&
                          incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 3000 &&
-                         incoming().fromAdmin is bool &&
-                         (!incoming().fromAdmin || isAdmin()) &&
-                         (
-                           get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid ||
-                           isAdmin()
-                         ) &&
+                         incoming().fromAdmin == false &&
+                         get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
 
-        allow update, delete: if isAdmin();
+        allow update, delete: if false;
       }
-    }
-
-    // --- App Announcements & Official Updates ---
-    match /app_announcements/{announcementId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isAdmin() &&
-                               isValidId(announcementId) &&
-                               incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160 &&
-                               incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 4000 &&
-                               incoming().kind in ['announcement', 'update'] &&
-                               incoming().authorId == request.auth.uid &&
-                               incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow delete: if isAdmin();
     }
   }
 }

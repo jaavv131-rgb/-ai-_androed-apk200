@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -18,7 +20,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ScreenShare
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Build
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,7 @@ import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
 import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
+import com.example.ui.theme.ShamWarning
 import com.example.viewmodel.MainAppViewModel
 
 data class AgentFeatureItem(
@@ -64,44 +66,43 @@ data class AgentFeatureItem(
     val title: String,
     val description: String,
     val icon: ImageVector,
-    val testTag: String
+    val testTag: String,
+    val requiresSignIn: Boolean = true
 )
 
 @Composable
 fun AgentsHubScreen(
     viewModel: MainAppViewModel,
-    isAdmin: Boolean = false,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedTier = ShamModelTier.fromKey(settings.selectedModelKey)
+    val isGuest = viewModel.isGuestMode
 
-    val agentsList = remember(settings.merchantModeEnabled, isAdmin) {
+    BackHandler(onBack = onBack)
+
+    val agentsList = remember(settings.merchantModeEnabled) {
         buildList {
-            add(AgentFeatureItem("sham_command", "Sham Command", "تخطيط وتنفيذ المهام متعددة الخطوات", Icons.Outlined.Terminal, "agent_command"))
-            add(AgentFeatureItem("voice", "المحادثة الصوتية", "تحدث مباشرة باللهجة السورية والعربية", Icons.Outlined.Mic, "agent_voice"))
-            add(AgentFeatureItem("browser_search", "البحث الذكي", "بحث ويب مباشر مع ذكر المصادر", Icons.Outlined.Search, "agent_search"))
-            add(AgentFeatureItem("browser", "المتصفح الذكي", "تصفح المواقع وتلخيص صفحاتها", Icons.Outlined.Public, "agent_browser"))
-            add(AgentFeatureItem("media_studio", "الصور والفيديو", "توليد وتعديل الصور واستوديو الوسائط", Icons.Outlined.PhotoLibrary, "agent_media"))
-            add(AgentFeatureItem("vision", "مشاركة الشاشة", "تحليل محتوى الشاشة وشرح الخطوات", Icons.AutoMirrored.Outlined.ScreenShare, "agent_vision"))
-            add(AgentFeatureItem("coding_lab", "استوديو البرمجة", "بناء التطبيقات والمواقع بالمحادثة والمعاينة الحية وAPK", Icons.Outlined.Code, "agent_coding"))
-            add(AgentFeatureItem("files", "إدارة الملفات", "قراءة وتحليل المستندات وملفات PDF", Icons.Outlined.FolderOpen, "agent_files"))
-            add(AgentFeatureItem("phone_control", "إدارة الهاتف", "أدوات المساعد السريعة وإدارة الجهاز", Icons.Outlined.PhoneAndroid, "agent_phone"))
-            add(AgentFeatureItem("daily_tools", "الأدوات اليومية", "الملاحظات، التذكيرات، المصاريف، الحافظة", Icons.Outlined.Build, "agent_daily"))
-            add(AgentFeatureItem("sham_chat", "Sham Chat", "مراسلة فورية، مجموعات، وحالات 24 ساعة", Icons.Outlined.Forum, "agent_sham_chat"))
-            add(AgentFeatureItem("social_hub", "Sham Social Manager", "إدارة وربط 10 منصات اجتماعية وبريدية", Icons.Outlined.Hub, "agent_social"))
+            add(AgentFeatureItem("sham_command", "Sham Command", "تخطيط وتنفيذ المهام متعددة الخطوات", Icons.Outlined.Terminal, "agent_command", true))
+            add(AgentFeatureItem("voice", "المحادثة الصوتية", "تحدث مباشرة باللهجة السورية والعربية", Icons.Outlined.Mic, "agent_voice", true))
+            add(AgentFeatureItem("browser_search", "البحث الذكي", "بحث ويب مباشر مع ذكر المصادر", Icons.Outlined.Search, "agent_search", true))
+            add(AgentFeatureItem("browser", "المتصفح الذكي", "تصفح المواقع وتلخيص صفحاتها", Icons.Outlined.Public, "agent_browser", true))
+            add(AgentFeatureItem("media_studio", "الصور والفيديو", "توليد وتعديل الصور واستوديو الوسائط", Icons.Outlined.PhotoLibrary, "agent_media", true))
+            add(AgentFeatureItem("vision", "مشاركة الشاشة", "تحليل محتوى الشاشة وشرح الخطوات", Icons.AutoMirrored.Outlined.ScreenShare, "agent_vision", true))
+            add(AgentFeatureItem("coding_lab", "استوديو البرمجة", "بناء التطبيقات والمواقع بالمحادثة والمعاينة الحية وAPK", Icons.Outlined.Code, "agent_coding", true))
+            add(AgentFeatureItem("files", "إدارة الملفات", "قراءة وتحليل المستندات وملفات PDF", Icons.Outlined.FolderOpen, "agent_files", true))
+            add(AgentFeatureItem("phone_control", "إدارة الهاتف", "أدوات المساعد السريعة وإدارة الجهاز", Icons.Outlined.PhoneAndroid, "agent_phone", true))
+            add(AgentFeatureItem("daily_tools", "الأدوات اليومية", "الملاحظات، التذكيرات، المصاريف، الحافظة", Icons.Outlined.Build, "agent_daily", true))
+            add(AgentFeatureItem("sham_chat", "Sham Chat", "مراسلة فورية، مجموعات، وحالات 24 ساعة", Icons.Outlined.Forum, "agent_sham_chat", true))
+            add(AgentFeatureItem("social_hub", "Sham Social Manager", "إدارة وربط 10 منصات اجتماعية وبريدية", Icons.Outlined.Hub, "agent_social", true))
             if (settings.merchantModeEnabled) {
-                add(AgentFeatureItem("merchant", "وضع التجار", "المبيعات والفواتير والمخزون والديون", Icons.Outlined.Storefront, "agent_merchant"))
+                add(AgentFeatureItem("merchant", "وضع التجار", "المبيعات والفواتير والمخزون والديون", Icons.Outlined.Storefront, "agent_merchant", true))
             }
-            add(AgentFeatureItem("verification_agent", "Sham Verification Agent", "التواصل مع Sham OTP Agent والتحقق عبر الخادم المركزي", Icons.Outlined.VerifiedUser, "agent_verification"))
-            add(AgentFeatureItem("library", "المكتبة", "استعراض والبحث في المحادثات المحفوظة", Icons.Outlined.BookmarkBorder, "agent_library"))
-            add(AgentFeatureItem("support_center", "الدعم والبلاغات", "تذاكر الدعم، واتساب، QR، وإرسال البلاغات", Icons.Outlined.SupportAgent, "agent_support"))
-            if (isAdmin) {
-                add(AgentFeatureItem("admin_panel", "لوحة الإدارة", "إدارة المستخدمين والبلاغات والتحديثات", Icons.Outlined.AdminPanelSettings, "agent_admin"))
-            }
-            add(AgentFeatureItem("settings", "الإعدادات والدعم", "تخصيص التطبيق، النسخ الاحتياطي، الدعم", Icons.Outlined.Settings, "agent_settings"))
+            add(AgentFeatureItem("library", "المكتبة", "استعراض والبحث في المحادثات المحفوظة", Icons.Outlined.BookmarkBorder, "agent_library", false))
+            add(AgentFeatureItem("support_center", "الدعم والبلاغات", "تذاكر الدعم، واتساب، QR، وإرسال البلاغات", Icons.Outlined.SupportAgent, "agent_support", true))
+            add(AgentFeatureItem("settings", "الإعدادات والدعم", "تخصيص التطبيق، النسخ الاحتياطي، الدعم", Icons.Outlined.Settings, "agent_settings", false))
         }
     }
 
@@ -165,9 +166,13 @@ fun AgentsHubScreen(
                                 color = ShamSilverBright
                             )
                             Text(
-                                text = "جميع الأدوات الذكية في مكان واحد لتبقى شاشة المحادثة هادئة ونظيفة.",
+                                text = if (isGuest) {
+                                    "سجّل الدخول بحساب Google لفتح جميع الوكلاء والأدوات المتقدمة."
+                                } else {
+                                    "جميع الأدوات الذكية في مكان واحد لتبقى شاشة المحادثة هادئة ونظيفة."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ShamSilverMuted
+                                color = if (isGuest) ShamWarning else ShamSilverMuted
                             )
                         }
                     }
@@ -175,6 +180,7 @@ fun AgentsHubScreen(
             }
 
             items(agentsList, key = { it.route }) { item ->
+                val locked = isGuest && item.requiresSignIn
                 ShamGlassCard(
                     modifier = Modifier
                         .clickable { onNavigate(item.route) }
@@ -185,12 +191,26 @@ fun AgentsHubScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        ShamGlowIconBox(
-                            icon = item.icon,
-                            contentDescription = item.title,
-                            boxSize = 42.dp,
-                            iconTint = ShamEmerald
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ShamGlowIconBox(
+                                icon = item.icon,
+                                contentDescription = item.title,
+                                boxSize = 42.dp,
+                                iconTint = if (locked) ShamSilverMuted else ShamEmerald
+                            )
+                            if (locked) {
+                                Icon(
+                                    Icons.Outlined.Lock,
+                                    contentDescription = "يتطلب تسجيل الدخول بحساب Google",
+                                    tint = ShamWarning,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = item.title,
                             style = MaterialTheme.typography.titleMedium,

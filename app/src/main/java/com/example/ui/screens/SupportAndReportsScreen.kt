@@ -85,7 +85,7 @@ fun SupportAndReportsScreen(
     viewModel: ShamCommunityViewModel,
     initialTab: Int = 0, // 0 = Technical Support, 1 = Reports
     prefillReportTarget: Pair<String, String>? = null,
-    onOpenAuthPortal: () -> Unit = {},
+    onAuthSuccess: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -200,8 +200,7 @@ fun SupportAndReportsScreen(
                     isSignedIn = false,
                     onSyncNow = {},
                     onSignOut = {},
-                    onAuthSuccess = {},
-                    onOpenAuthPortal = onOpenAuthPortal
+                    onAuthSuccess = onAuthSuccess
                 )
             } else {
                 var subject by remember { mutableStateOf("") }
@@ -315,8 +314,7 @@ fun SupportAndReportsScreen(
                     isSignedIn = false,
                     onSyncNow = {},
                     onSignOut = {},
-                    onAuthSuccess = {},
-                    onOpenAuthPortal = onOpenAuthPortal
+                    onAuthSuccess = onAuthSuccess
                 )
             } else {
                 var targetType by remember(prefillReportTarget) { mutableStateOf(prefillReportTarget?.first ?: "app_bug") }
@@ -445,7 +443,7 @@ fun SupportAndReportsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.sendTicketReply(tk.id, replyDraft, asAdmin = false)
+                        viewModel.sendTicketReply(tk.id, replyDraft)
                         replyDraft = ""
                     },
                     enabled = replyDraft.isNotBlank()

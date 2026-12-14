@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,13 +34,9 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.LinkOff
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ManageAccounts
-import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -53,7 +49,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,23 +67,13 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.example.data.remote.AccountProviderType
 import com.example.data.remote.AccountSnapshot
 import com.example.data.remote.AccountValidation
-import com.example.data.remote.LinkedProviderInfo
-import com.example.ui.components.ChangePasswordDialog
-import com.example.ui.components.CollisionSwitchAccountDialog
 import com.example.ui.components.GoogleSignInButton
-import com.example.ui.components.LinkEmailPasswordWizardDialog
-import com.example.ui.components.ReauthRequiredDialog
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.components.ShamGlowIconBox
 import com.example.ui.components.SignOutAllDevicesConfirmDialog
 import com.example.ui.components.SignOutOtherDevicesConfirmDialog
-import com.example.ui.components.VerifiedEmailChangeDialog
-import com.example.ui.components.VerifiedPhoneOtpDialog
-import com.example.ui.components.acquireGoogleIdToken
-import com.example.ui.components.findActivity
 import com.example.ui.components.signOutGoogle
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
@@ -97,37 +82,27 @@ import com.example.ui.theme.ShamObsidian
 import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
 import com.example.ui.theme.ShamSurfaceElevated
-import com.example.ui.theme.ShamWarning
 import com.example.viewmodel.AccountManagementViewModel
-import com.example.viewmodel.PhoneOtpFlowState
 
 @Composable
 fun AccountInfoScreen(
     viewModel: AccountManagementViewModel,
-    onOpenAuthPortal: () -> Unit = {},
-    onOpenSignInMethods: () -> Unit = {},
     onAuthChanged: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onBack)
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
-    val pendingNewEmail by viewModel.pendingNewEmail.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val usernameAvailable by viewModel.usernameAvailable.collectAsStateWithLifecycle()
-    val phoneOtpState by viewModel.phoneOtpState.collectAsStateWithLifecycle()
-    val pendingReauth by viewModel.pendingReauthAction.collectAsStateWithLifecycle()
-    val collisionPrompt by viewModel.collisionPrompt.collectAsStateWithLifecycle()
 
-    var showEmailDialog by remember { mutableStateOf(false) }
-    var showPhoneDialog by remember { mutableStateOf(false) }
-    var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var showLinkPasswordDialog by remember { mutableStateOf(false) }
     var showSignOutDevicesDialog by remember { mutableStateOf(false) }
     var showSignOutAllDevicesDialog by remember { mutableStateOf(false) }
 
@@ -167,7 +142,7 @@ fun AccountInfoScreen(
             )
             Column(Modifier.weight(1f)) {
                 Text("معلومات الحساب", style = MaterialTheme.typography.titleLarge, color = ShamSilverBright)
-                Text("الهوية، التحقق، وسائل الدخول والأمان", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                Text("هوية حساب Google، اسم المستخدم، وأمان الأجهزة", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
             }
             if (snapshot != null) {
                 IconButton(
@@ -207,8 +182,7 @@ fun AccountInfoScreen(
         if (acc == null) {
             GuestAccountInfoCard(
                 onAuthSuccess = onAuthChanged,
-                onAuthError = viewModel::setError,
-                onOpenAuthPortal = onOpenAuthPortal
+                onAuthError = viewModel::setError
             )
             return@Column
         }
@@ -234,111 +208,13 @@ fun AccountInfoScreen(
             onSaveUsername = viewModel::updateUsername
         )
 
-        AccountContactSecurityCard(
-            snapshot = acc,
-            isBusy = isBusy,
-            onOpenEmailDialog = { showEmailDialog = true },
-            onResendEmailVerify = viewModel::resendCurrentEmailVerification,
-            onConfirmEmailVerify = viewModel::syncCurrentEmailVerification,
-            onConfirmPendingEmail = viewModel::confirmEmailChangeCompleted,
-            onCancelPendingEmail = viewModel::cancelPendingEmailChange,
-            onOpenPhoneDialog = { showPhoneDialog = true }
-        )
+        GoogleConnectedAccountCard(snapshot = acc)
 
-        val hasPasswordProvider = acc.linkedProviders.any {
-            it.type == AccountProviderType.EMAIL_PASSWORD && it.isLinked
-        }
-        AccountPasswordAndDevicesCard(
-            hasPasswordProvider = hasPasswordProvider,
+        AccountDevicesSecurityCard(
             minSessionEpoch = acc.minSessionEpoch,
             isBusy = isBusy,
-            onOpenChangePassword = { showChangePasswordDialog = true },
-            onOpenLinkPassword = { showLinkPasswordDialog = true },
             onOpenSignOutOtherDevices = { showSignOutDevicesDialog = true },
             onOpenSignOutAllDevices = { showSignOutAllDevicesDialog = true }
-        )
-
-        AccountLinkedProvidersCard(
-            snapshot = acc,
-            isBusy = isBusy,
-            onOpenSignInMethods = onOpenSignInMethods,
-            onLinkGoogle = {
-                acquireGoogleIdToken(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onTokenReceived = viewModel::linkGoogleProvider,
-                    onError = viewModel::setError,
-                    scope = scope
-                )
-            },
-            onLinkPassword = { showLinkPasswordDialog = true },
-            onLinkPhone = { showPhoneDialog = true },
-            onUnlinkProvider = { providerId -> viewModel.unlinkProvider(providerId) }
-        )
-    }
-
-    if (showEmailDialog) {
-        VerifiedEmailChangeDialog(
-            currentEmail = snapshot?.email,
-            isBusy = isBusy,
-            onSubmitNewEmail = { newEmail -> viewModel.requestEmailChange(newEmail) },
-            onDismiss = { showEmailDialog = false }
-        )
-    }
-
-    if (showPhoneDialog) {
-        val act = remember(context) { context.findActivity() }
-        VerifiedPhoneOtpDialog(
-            currentCountryCode = "+963",
-            currentPhone = snapshot?.phoneNumber,
-            otpState = phoneOtpState,
-            isBusy = isBusy,
-            onSendOtp = { cc, raw, searchable ->
-                if (act != null) {
-                    viewModel.sendPhoneOtp(act, cc, raw, searchable)
-                } else {
-                    viewModel.setError("تعذر بدء التحقق عبر SMS من السياق الحالي.")
-                }
-            },
-            onVerifyOtp = viewModel::verifyPhoneOtp,
-            onResetOtp = viewModel::resetPhoneOtpFlow,
-            onDismiss = {
-                viewModel.resetPhoneOtpFlow()
-                showPhoneDialog = false
-            }
-        )
-    }
-
-    if (showChangePasswordDialog) {
-        ChangePasswordDialog(
-            isBusy = isBusy,
-            onSubmit = viewModel::changePassword,
-            onDismiss = { showChangePasswordDialog = false }
-        )
-    }
-
-    if (showLinkPasswordDialog) {
-        LinkEmailPasswordWizardDialog(
-            currentEmail = snapshot?.email,
-            emailVerified = snapshot?.emailVerified == true,
-            pendingNewEmail = pendingNewEmail,
-            isBusy = isBusy,
-            onRequestVerifyEmail = { email -> viewModel.requestEmailChange(email) },
-            onConfirmNewEmailVerified = viewModel::confirmEmailChangeCompleted,
-            onResendExistingEmailVerification = viewModel::resendCurrentEmailVerification,
-            onConfirmExistingEmailVerified = viewModel::syncCurrentEmailVerification,
-            onLinkPassword = { newP, confP -> viewModel.linkPasswordProvider(newP, confP) },
-            onDismiss = { showLinkPasswordDialog = false }
-        )
-    }
-
-    if (pendingReauth != null && snapshot != null) {
-        ReauthRequiredDialog(
-            linkedProviders = snapshot!!.linkedProviders,
-            onConfirmPassword = viewModel::executePendingReauthWithPassword,
-            onConfirmGoogleToken = viewModel::executePendingReauthWithGoogle,
-            onError = viewModel::setError,
-            onDismiss = viewModel::dismissReauthDialog
         )
     }
 
@@ -357,20 +233,6 @@ fun AccountInfoScreen(
                 }
             },
             onDismiss = { showSignOutAllDevicesDialog = false }
-        )
-    }
-
-    collisionPrompt?.let { collision ->
-        CollisionSwitchAccountDialog(
-            message = collision.message ?: "وسيلة الدخول هذه مرتبطة بحساب آخر.",
-            confirmSwitchLabel = "تسجيل الخروج والدخول للحساب الآخر",
-            onConfirmSwitch = {
-                signOutGoogle(credentialManager, scope) {
-                    onAuthChanged()
-                    onOpenAuthPortal()
-                }
-            },
-            onDismiss = viewModel::dismissCollisionPrompt
         )
     }
 }
@@ -416,8 +278,7 @@ private fun AccountNoticeCard(
 @Composable
 private fun GuestAccountInfoCard(
     onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    onOpenAuthPortal: () -> Unit
+    onAuthError: (String) -> Unit
 ) {
     ShamGlassCard(modifier = Modifier.testTag("account_guest_gate_card")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -427,7 +288,7 @@ private fun GuestAccountInfoCard(
                 color = ShamSilverBright
             )
             Text(
-                "أنت تستخدم التطبيق حالياً بوضع الضيف المحلي. سجّل الدخول باستخدام Google أو رقم الهاتف أو البريد الإلكتروني لإدارة حسابك ووسائل الدخول والأجهزة.",
+                "أنت تتصفح حالياً بوضع الزائر. سجّل الدخول بحساب Google لإدارة اسمك وصورتك الشخصية وأمان أجهزتك ومزامنة محادثاتك.",
                 style = MaterialTheme.typography.bodySmall,
                 color = ShamSilverMuted
             )
@@ -436,12 +297,6 @@ private fun GuestAccountInfoCard(
                 onAuthError = onAuthError,
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedButton(
-                onClick = onOpenAuthPortal,
-                modifier = Modifier.fillMaxWidth().testTag("account_info_open_auth_portal")
-            ) {
-                Text("الدخول برقم الهاتف أو البريد / إنشاء حساب")
-            }
         }
     }
 }
@@ -594,8 +449,6 @@ private fun AccountIdentityEditorCard(
                 Text("حفظ الاسم الشخصي")
             }
 
-            Spacer(Modifier.height(2.dp))
-
             OutlinedTextField(
                 value = usernameInput,
                 onValueChange = {
@@ -645,140 +498,39 @@ private fun AccountIdentityEditorCard(
 }
 
 @Composable
-private fun AccountContactSecurityCard(
-    snapshot: AccountSnapshot,
-    isBusy: Boolean,
-    onOpenEmailDialog: () -> Unit,
-    onResendEmailVerify: () -> Unit,
-    onConfirmEmailVerify: () -> Unit,
-    onConfirmPendingEmail: () -> Unit,
-    onCancelPendingEmail: () -> Unit,
-    onOpenPhoneDialog: () -> Unit
-) {
-    ShamGlassCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun GoogleConnectedAccountCard(snapshot: AccountSnapshot) {
+    ShamGlassCard(modifier = Modifier.testTag("account_google_connected_card")) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = ShamEmerald)
-                Text("البريد الإلكتروني ورقم الهاتف الموثّق", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
+                Text("وسيلة تسجيل الدخول الوحيدة: Google", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
             }
-
-            // Email section
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.Email, contentDescription = null, tint = ShamBlue, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(snapshot.email ?: "لا يوجد بريد إلكتروني", style = MaterialTheme.typography.bodyMedium, color = ShamSilverBright)
-                    Text(
-                        if (snapshot.emailVerified) "موثّق" else if (!snapshot.email.isNullOrBlank()) "غير موثّق بعد" else "اختياري — يمكن ربطه لاحقاً",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (snapshot.emailVerified) ShamEmerald else ShamWarning
-                    )
-                }
-                OutlinedButton(
-                    onClick = onOpenEmailDialog,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("account_open_email_dialog_button")
-                ) { Text(if (snapshot.email.isNullOrBlank()) "إضافة" else "تغيير") }
-            }
-
-            if (!snapshot.email.isNullOrBlank() && !snapshot.emailVerified && snapshot.pendingNewEmail == null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = onResendEmailVerify, enabled = !isBusy, modifier = Modifier.weight(1f)) {
-                        Text("إرسال رابط التفعيل")
-                    }
-                    Button(
-                        onClick = onConfirmEmailVerify,
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("تأكيد التفعيل") }
-                }
-            }
-
-            snapshot.pendingNewEmail?.let { pending ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ShamBlue.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, ShamBlue.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("بانتظار التحقق من ملكية: $pending", style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onConfirmPendingEmail,
-                                enabled = !isBusy,
-                                colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
-                                modifier = Modifier.testTag("account_confirm_email_button")
-                            ) { Text("تأكيد إتمام التغيير") }
-                            TextButton(onClick = onCancelPendingEmail, enabled = !isBusy) { Text("إلغاء") }
-                        }
-                    }
-                }
-            }
-
-            // Phone section
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Outlined.Phone, contentDescription = null, tint = ShamEmerald, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(snapshot.phoneNumber ?: "لم يتم ربط رقم هاتف", style = MaterialTheme.typography.bodyMedium, color = ShamSilverBright)
-                    Text(
-                        when {
-                            snapshot.phoneNumber.isNullOrBlank() -> "غير مرتبط"
-                            snapshot.phoneVerified -> "موثّق عبر SMS"
-                            else -> "غير موثّق — يرجى التحقق بالرمز"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (snapshot.phoneVerified) ShamEmerald else ShamWarning
-                    )
-                }
-                OutlinedButton(
-                    onClick = onOpenPhoneDialog,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("account_open_phone_dialog_button")
-                ) { Text(if (snapshot.phoneVerified) "تغيير" else "توثيق") }
-            }
+            Text(
+                snapshot.email ?: "حساب Google موثّق",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ShamEmerald
+            )
+            Text(
+                "يتم تأمين حسابك ومزامنة بياناتك حصراً عبر تسجيل الدخول الموثّق بحساب Google.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ShamSilverMuted
+            )
         }
     }
 }
 
 @Composable
-private fun AccountPasswordAndDevicesCard(
-    hasPasswordProvider: Boolean,
+private fun AccountDevicesSecurityCard(
     minSessionEpoch: Long,
     isBusy: Boolean,
-    onOpenChangePassword: () -> Unit,
-    onOpenLinkPassword: () -> Unit,
     onOpenSignOutOtherDevices: () -> Unit,
     onOpenSignOutAllDevices: () -> Unit
 ) {
     ShamGlassCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.Lock, contentDescription = null, tint = ShamEmerald)
-                Text("كلمة المرور وأمان الجلسات", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
-            }
-
-            if (hasPasswordProvider) {
-                OutlinedButton(
-                    onClick = onOpenChangePassword,
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("account_change_password_button")
-                ) {
-                    Icon(Icons.Outlined.Lock, contentDescription = null, tint = ShamEmerald, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("تغيير كلمة المرور (بعد تأكيد الحالية)")
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onOpenLinkPassword,
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().testTag("account_link_password_button")
-                ) {
-                    Icon(Icons.Outlined.Lock, contentDescription = null, tint = ShamBlue, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("إضافة بريد وكلمة مرور للحساب")
-                }
+                Icon(Icons.Outlined.Security, contentDescription = null, tint = ShamEmerald)
+                Text("أمان الجلسات والأجهزة", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
             }
 
             Text(
@@ -804,87 +556,6 @@ private fun AccountPasswordAndDevicesCard(
                     Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("كل الأجهزة")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AccountLinkedProvidersCard(
-    snapshot: AccountSnapshot,
-    isBusy: Boolean,
-    onOpenSignInMethods: () -> Unit,
-    onLinkGoogle: () -> Unit,
-    onLinkPassword: () -> Unit,
-    onLinkPhone: () -> Unit,
-    onUnlinkProvider: (String) -> Unit
-) {
-    ShamGlassCard {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("وسائل تسجيل الدخول المرتبطة بالحساب", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright, modifier = Modifier.weight(1f))
-                TextButton(onClick = onOpenSignInMethods, modifier = Modifier.testTag("account_open_sign_in_methods_button")) {
-                    Text("عرض الصفحة", color = ShamEmerald)
-                }
-            }
-            Text(
-                "يمكنك ربط أو فصل Google أو البريد وكلمة المرور أو رقم الهاتف، مع إلزامية بقاء وسيلة واحدة نشطة على الأقل لحماية الحساب.",
-                style = MaterialTheme.typography.bodySmall,
-                color = ShamSilverMuted
-            )
-
-            snapshot.linkedProviders.forEach { info: LinkedProviderInfo ->
-                val canUnlink = AccountValidation.canUnlinkProvider(snapshot.linkedProviders, info.providerId).isSuccess
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ShamSurfaceElevated.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .padding(10.dp)
-                ) {
-                    Icon(
-                        if (info.isLinked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
-                        contentDescription = null,
-                        tint = if (info.isLinked) ShamEmerald else ShamSilverMuted
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(info.type.labelAr, style = MaterialTheme.typography.titleSmall, color = ShamSilverBright)
-                        Text(
-                            when {
-                                info.isLinked && !info.identifier.isNullOrBlank() -> "مرتبط (${info.identifier})"
-                                info.isLinked -> "مرتبط"
-                                else -> "غير مرتبط"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (info.isLinked) ShamEmerald else ShamSilverMuted
-                        )
-                    }
-                    if (info.isLinked) {
-                        OutlinedButton(
-                            onClick = { onUnlinkProvider(info.providerId) },
-                            enabled = !isBusy && canUnlink,
-                            modifier = Modifier.testTag("unlink_provider_${info.providerId}")
-                        ) {
-                            Text(if (canUnlink) "فصل" else "الوحيدة", color = if (canUnlink) ShamError else ShamSilverMuted)
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                when (info.type) {
-                                    AccountProviderType.GOOGLE -> onLinkGoogle()
-                                    AccountProviderType.EMAIL_PASSWORD -> onLinkPassword()
-                                    AccountProviderType.PHONE -> onLinkPhone()
-                                }
-                            },
-                            enabled = !isBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = ShamBlue, contentColor = ShamSilverBright),
-                            modifier = Modifier.testTag("link_provider_${info.providerId}")
-                        ) {
-                            Text("ربط")
-                        }
-                    }
                 }
             }
         }

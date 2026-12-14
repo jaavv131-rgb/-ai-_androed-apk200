@@ -10,8 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_uid_123";
 const BOB_UID = "bob_uid_456";
-const ADMIN_UID = "admin_uid_001";
-const ADMIN_EMAIL = "kkkbkbjbgvvhbh@gmail.com";
+const LEGACY_EMAIL = "kkkbkbjbgvvhbh@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -40,7 +39,7 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users cannot read or write any collection", async () => {
+test("Unauthenticated users cannot read or write any collection and removed admin collections stay locked", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("sham_chats").doc("c1").get());
@@ -48,10 +47,19 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   await assertFails(unauthDb.collection("phone_lookup").doc("abc").get());
   await assertFails(unauthDb.collection("reports").doc("r1").get());
   await assertFails(unauthDb.collection("support_tickets").doc("t1").get());
-  await assertFails(unauthDb.collection("app_announcements").get());
+
+  // Even a signed-in user matching the legacy email cannot access removed admin/ban/announcement paths or another user's profile
+  const legacyEmailDb = testEnv.authenticatedContext("other_uid_999", {
+    email: LEGACY_EMAIL,
+    email_verified: true,
+  }).firestore();
+  await assertFails(legacyEmailDb.collection("admins").doc("a1").set({ role: "admin" }));
+  await assertFails(legacyEmailDb.collection("banned_users").doc(ALICE_UID).set({ targetUid: ALICE_UID }));
+  await assertFails(legacyEmailDb.collection("app_announcements").doc("ann1").set({ title: "x" }));
+  await assertFails(legacyEmailDb.collection("users").doc(ALICE_UID).get());
 });
 
-test("Authenticated owner manages profile, unverified phone, contacts, synced_contacts while PII/forging fail", async () => {
+test("Authenticated owner manages profile, unverified display phone, contacts, synced_contacts while PII/forging fail", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = new Date(Date.now() - 5000);
@@ -227,13 +235,9 @@ test("Sham Chat enforces participant isolation and silent blocking at Firestore 
   );
 });
 
-test("Statuses except exclusion, viewerNames, Support Tickets, and Admin moderation enforce authorization", async () => {
+test("Statuses except exclusion and owner-only Support Tickets enforce standalone authorization", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
-    email: ADMIN_EMAIL,
-    email_verified: true,
-  }).firestore();
   const ts = new Date(Date.now() - 3000);
   const expires = new Date(Date.now() + 86_400_000);
 
@@ -255,7 +259,7 @@ test("Statuses except exclusion, viewerNames, Support Tickets, and Admin moderat
   );
   await assertFails(bobDb.collection("sham_statuses").doc("st_1").get());
 
-  // Alice files a support ticket; Bob cannot view it; Admin can reply & update status
+  // Alice files a support ticket; Bob cannot view it; Alice can add user reply but never forge fromAdmin=true
   await assertSucceeds(
     aliceDb.collection("support_tickets").doc("tk_1").set({
       trackingCode: "SUP-1001",
@@ -272,19 +276,31 @@ test("Statuses except exclusion, viewerNames, Support Tickets, and Admin moderat
   await assertFails(bobDb.collection("support_tickets").doc("tk_1").get());
 
   await assertSucceeds(
-    adminDb.collection("support_tickets").doc("tk_1").update({
-      status: "answered",
-      lastReplyPreview: "تمت معالجة الطلب",
-      updatedAt: new Date(Date.now() - 1000),
+    aliceDb.collection("support_tickets").doc("tk_1").collection("replies").doc("rep_1").set({
+      ticketId: "tk_1",
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      fromAdmin: false,
+      body: "تحديث إضافي من صاحب التذكرة",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("support_tickets").doc("tk_1").collection("replies").doc("rep_fake").set({
+      ticketId: "tk_1",
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      fromAdmin: true,
+      body: "محاولة انتحال رد إداري",
+      createdAt: ts,
     })
   );
 });
 
-test("Account management: username uniqueness, duplicate lookup hijack prevention, verified credentials & session epoch", async () => {
+test("Account management: username uniqueness, duplicate lookup hijack prevention, email verified claim & session epoch", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
     email: "ahmad@example.com",
     email_verified: true,
-    phone_number: "+963991234567",
   }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID, {
     email: "bob@example.com",
@@ -293,9 +309,8 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
   const ts = new Date(Date.now() - 4000);
   const usernameHash = "b".repeat(64);
   const emailHash = "c".repeat(64);
-  const phoneHash = "d".repeat(64);
 
-  // Alice creates user profile with verified email + verified phone matching token + username + sessionEpoch
+  // Alice creates Google-authenticated profile with verified email + unique username + minSessionEpoch
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -304,9 +319,6 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
       usernameLower: "ahmad_sham",
       email: "ahmad@example.com",
       emailVerified: true,
-      phoneCountryCode: "+963",
-      phoneNumber: "+963991234567",
-      phoneVerified: true,
       minSessionEpoch: 1,
       hideNotificationPreview: false,
       fontFamilyKey: "THULUTH",
@@ -319,7 +331,7 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
     })
   );
 
-  // Alice claims username, email, and phone locks
+  // Alice claims username and email locks
   await assertSucceeds(
     aliceDb.collection("username_lookup").doc(usernameHash).set({
       userId: ALICE_UID,
@@ -335,15 +347,8 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
       updatedAt: ts,
     })
   );
-  await assertSucceeds(
-    aliceDb.collection("phone_lookup").doc(phoneHash).set({
-      userId: ALICE_UID,
-      displayName: "أحمد الشامي",
-      updatedAt: ts,
-    })
-  );
 
-  // Bob CANNOT hijack or overwrite Alice's username, email, or phone lookup entries
+  // Bob CANNOT hijack or overwrite Alice's username or email lookup entries
   await assertFails(
     bobDb.collection("username_lookup").doc(usernameHash).set({
       userId: BOB_UID,
@@ -359,16 +364,9 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
       updatedAt: new Date(Date.now() - 1000),
     })
   );
-  await assertFails(
-    bobDb.collection("phone_lookup").doc(phoneHash).set({
-      userId: BOB_UID,
-      displayName: "سارق",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
   await assertFails(bobDb.collection("username_lookup").get()); // list disabled
 
-  // Bob cannot modify Alice's user document or forge phoneVerified without token
+  // Bob cannot modify Alice's user document and Alice cannot forge phoneVerified
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).update({
       displayName: "مخترق",
@@ -400,4 +398,3 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
     })
   );
 });
-

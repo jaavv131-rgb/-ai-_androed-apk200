@@ -9,13 +9,32 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.ui.theme.ArabicFontOption
 import com.example.ui.theme.ShamTypographyPrefs
+import com.example.utils.GuestSessionPolicy
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
-private val Context.shamPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "sham_ai_settings")
+private object ShamDataStoreRegistry {
+    private val stores = ConcurrentHashMap<String, DataStore<Preferences>>()
+
+    fun getOrCreate(context: Context): DataStore<Preferences> {
+        val appCtx = context.applicationContext
+        val key = runCatching { appCtx.filesDir.canonicalPath }.getOrElse { appCtx.filesDir.absolutePath }
+        return stores[key] ?: synchronized(this) {
+            stores.getOrPut(key) {
+                PreferenceDataStoreFactory.create(
+                    produceFile = { appCtx.preferencesDataStoreFile("sham_ai_settings") }
+                )
+            }
+        }
+    }
+}
 
 data class ShamSettingsState(
     val typography: ShamTypographyPrefs = ShamTypographyPrefs(),
@@ -23,8 +42,10 @@ data class ShamSettingsState(
     val voiceBackgroundEnabled: Boolean = false,
     val merchantModeEnabled: Boolean = false,
     val guestModeAccepted: Boolean = false,
+    val guestSessionId: String = "",
+    val guestSessionMessageCount: Int = 0,
+    val guestMessageTimestampsCsv: String = "",
     val autoCheckUpdates: Boolean = true,
-    val updateManifestUrl: String = "",
     val lastSyncTimestamp: Long = 0L,
     val hideNotificationPreview: Boolean = false,
     val deviceSessionUid: String = "",
@@ -32,7 +53,7 @@ data class ShamSettingsState(
 )
 
 class SettingsDataStore(private val context: Context) {
-    private val dataStore = context.applicationContext.shamPrefsDataStore
+    private val dataStore = ShamDataStoreRegistry.getOrCreate(context)
 
     private object Keys {
         val FONT_KEY = stringPreferencesKey("font_family_key")
@@ -44,8 +65,10 @@ class SettingsDataStore(private val context: Context) {
         val VOICE_BG = booleanPreferencesKey("voice_bg_enabled")
         val MERCHANT_MODE = booleanPreferencesKey("merchant_mode_enabled")
         val GUEST_ACCEPTED = booleanPreferencesKey("guest_mode_accepted")
+        val GUEST_SESSION_ID = stringPreferencesKey("guest_session_id")
+        val GUEST_MESSAGE_COUNT = intPreferencesKey("guest_session_message_count")
+        val GUEST_TIMESTAMPS_CSV = stringPreferencesKey("guest_message_timestamps_csv")
         val AUTO_UPDATE = booleanPreferencesKey("auto_check_updates")
-        val UPDATE_MANIFEST_URL = stringPreferencesKey("update_manifest_url")
         val LAST_SYNC = longPreferencesKey("last_sync_timestamp")
         val HIDE_NOTIFY_PREVIEW = booleanPreferencesKey("hide_notification_preview")
         val DEVICE_SESSION_UID = stringPreferencesKey("device_session_uid")
@@ -66,8 +89,10 @@ class SettingsDataStore(private val context: Context) {
             voiceBackgroundEnabled = prefs[Keys.VOICE_BG] ?: false,
             merchantModeEnabled = prefs[Keys.MERCHANT_MODE] ?: false,
             guestModeAccepted = prefs[Keys.GUEST_ACCEPTED] ?: false,
+            guestSessionId = prefs[Keys.GUEST_SESSION_ID] ?: "",
+            guestSessionMessageCount = prefs[Keys.GUEST_MESSAGE_COUNT] ?: 0,
+            guestMessageTimestampsCsv = prefs[Keys.GUEST_TIMESTAMPS_CSV] ?: "",
             autoCheckUpdates = prefs[Keys.AUTO_UPDATE] ?: true,
-            updateManifestUrl = prefs[Keys.UPDATE_MANIFEST_URL] ?: "",
             lastSyncTimestamp = prefs[Keys.LAST_SYNC] ?: 0L,
             hideNotificationPreview = prefs[Keys.HIDE_NOTIFY_PREVIEW] ?: false,
             deviceSessionUid = prefs[Keys.DEVICE_SESSION_UID] ?: "",
@@ -75,10 +100,47 @@ class SettingsDataStore(private val context: Context) {
         )
     }
 
+    suspend fun ensureGuestSessionId(): String {
+        val current = dataStore.data.first()[Keys.GUEST_SESSION_ID].orEmpty()
+        if (current.isNotBlank()) return current
+        val created = UUID.randomUUID().toString()
+        dataStore.edit {
+            val existing = it[Keys.GUEST_SESSION_ID].orEmpty()
+            if (existing.isBlank()) {
+                it[Keys.GUEST_SESSION_ID] = created
+            }
+        }
+        return dataStore.data.first()[Keys.GUEST_SESSION_ID].orEmpty().ifBlank { created }
+    }
+
+    suspend fun recordGuestTextMessageSent(nowMillis: Long = System.currentTimeMillis()) {
+        dataStore.edit {
+            if (it[Keys.GUEST_SESSION_ID].isNullOrBlank()) {
+                it[Keys.GUEST_SESSION_ID] = UUID.randomUUID().toString()
+            }
+            val currentCount = it[Keys.GUEST_MESSAGE_COUNT] ?: 0
+            val timestamps = GuestSessionPolicy.parseTimestampsCsv(it[Keys.GUEST_TIMESTAMPS_CSV].orEmpty())
+            val pruned = GuestSessionPolicy.recordTimestampAndPrune(nowMillis, timestamps)
+            it[Keys.GUEST_MESSAGE_COUNT] = currentCount + 1
+            it[Keys.GUEST_TIMESTAMPS_CSV] = GuestSessionPolicy.serializeTimestampsCsv(pruned)
+            it[Keys.GUEST_ACCEPTED] = true
+        }
+    }
+
+    suspend fun resetAndRotateGuestSession(): String {
+        val nextId = UUID.randomUUID().toString()
+        dataStore.edit {
+            it[Keys.GUEST_SESSION_ID] = nextId
+            it[Keys.GUEST_MESSAGE_COUNT] = 0
+            it[Keys.GUEST_TIMESTAMPS_CSV] = ""
+            it[Keys.GUEST_ACCEPTED] = false
+        }
+        return nextId
+    }
+
     suspend fun setFontOption(font: ArabicFontOption) {
         dataStore.edit {
             it[Keys.FONT_KEY] = font.key
-            // Apply the user's selected font immediately across all UI, menus, settings, and chats
             it[Keys.APPLY_TO_ALL] = true
             if (font != ArabicFontOption.THULUTH) {
                 it[Keys.APPLY_THULUTH_CHATS] = false
@@ -130,10 +192,6 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_UPDATE] = enabled }
-    }
-
-    suspend fun setUpdateManifestUrl(url: String) {
-        dataStore.edit { it[Keys.UPDATE_MANIFEST_URL] = url.trim() }
     }
 
     suspend fun setLastSyncTimestamp(ts: Long) {

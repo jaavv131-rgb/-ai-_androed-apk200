@@ -6,9 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.remote.AccountProviderType
 import com.example.data.remote.AccountValidation
-import com.example.data.remote.LinkedProviderInfo
 import com.example.di.ShamContainer
 import com.example.ui.screens.AccountInfoScreen
 import com.example.ui.screens.ProfileScreen
@@ -16,6 +14,7 @@ import com.example.ui.theme.ShamAITheme
 import com.example.viewmodel.AccountManagementViewModel
 import com.example.viewmodel.MainAppViewModel
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -41,12 +40,19 @@ class AccountManagementRobolectricTest {
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            FirebaseApp.initializeApp(
+                context,
+                FirebaseOptions.Builder()
+                    .setApplicationId("1:000000000000:android:0000000000000000")
+                    .setApiKey("test-api-key")
+                    .setProjectId("test-project")
+                    .build()
+            )
         }
     }
 
     @Test
-    fun `username, email, password, and display name validations enforce security invariants`() {
+    fun `username and display name validations enforce standalone account invariants`() {
         assertTrue(AccountValidation.validateDisplayName("أحمد الشامي").isSuccess)
         assertTrue(AccountValidation.validateDisplayName("أ").isFailure)
 
@@ -57,34 +63,11 @@ class AccountManagementRobolectricTest {
         assertTrue(AccountValidation.validateUsername("ab").isFailure)
         assertTrue(AccountValidation.validateUsername("user name!").isFailure)
         assertTrue(AccountValidation.validateUsername(".ahmad").isFailure)
+        assertTrue(AccountValidation.validateUsername("ahmad.").isFailure)
         assertTrue(AccountValidation.validateUsername("ahmad..sham").isFailure)
 
-        assertEquals("user@sham.ai", AccountValidation.validateEmail(" USER@Sham.AI ").getOrThrow())
-        assertTrue(AccountValidation.validateEmail("not-an-email").isFailure)
-
-        assertTrue(AccountValidation.validatePasswordChange("StrongPass123", "StrongPass123", "OldPass000").isSuccess)
-        assertTrue(AccountValidation.validatePasswordChange("1234567", "1234567", "OldPass").isFailure)
-        assertTrue(AccountValidation.validatePasswordChange("StrongPass123", "Mismatch123", "OldPass").isFailure)
-        assertTrue(AccountValidation.validatePasswordChange("SamePass123", "SamePass123", "SamePass123").isFailure)
-    }
-
-    @Test
-    fun `unlink provider protection forbids removing the last remaining sign-in method`() {
-        val singleGoogle = listOf(
-            LinkedProviderInfo(AccountProviderType.GOOGLE, "google.com", "a@gmail.com", isLinked = true),
-            LinkedProviderInfo(AccountProviderType.EMAIL_PASSWORD, "password", null, isLinked = false),
-            LinkedProviderInfo(AccountProviderType.PHONE, "phone", null, isLinked = false)
-        )
-        assertTrue(AccountValidation.canUnlinkProvider(singleGoogle, "google.com").isFailure)
-        assertTrue(AccountValidation.canUnlinkProvider(singleGoogle, "password").isFailure)
-
-        val twoProviders = listOf(
-            LinkedProviderInfo(AccountProviderType.GOOGLE, "google.com", "a@gmail.com", isLinked = true),
-            LinkedProviderInfo(AccountProviderType.EMAIL_PASSWORD, "password", "a@gmail.com", isLinked = true),
-            LinkedProviderInfo(AccountProviderType.PHONE, "phone", null, isLinked = false)
-        )
-        assertTrue(AccountValidation.canUnlinkProvider(twoProviders, "google.com").isSuccess)
-        assertTrue(AccountValidation.canUnlinkProvider(twoProviders, "password").isSuccess)
+        assertEquals("غير متوفر", AccountValidation.formatAccountDate(null))
+        assertTrue(AccountValidation.formatAccountDate(1_700_000_000_000L).isNotBlank())
     }
 
     @Test
@@ -92,15 +75,11 @@ class AccountManagementRobolectricTest {
         val container = ShamContainer(context)
         container.settingsStore.clearDeviceSessionEpoch()
 
-        // First sign-in baseline adopts remote epoch = 2 without signing out
         val initialInvalidated = container.accountManagementRepository.checkAndSyncLocalSessionEpoch(2L, "uid_1")
         assertFalse(initialInvalidated)
         assertEquals(2L, container.settingsStore.settingsFlow.first().deviceSessionEpoch)
 
-        // Same epoch does not sign out
         assertFalse(container.accountManagementRepository.checkAndSyncLocalSessionEpoch(2L, "uid_1"))
-
-        // Remote epoch bumped by another device triggers local sign-out
         assertTrue(container.accountManagementRepository.checkAndSyncLocalSessionEpoch(3L, "uid_1"))
     }
 

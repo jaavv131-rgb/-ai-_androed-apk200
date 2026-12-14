@@ -56,10 +56,12 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Public
@@ -142,6 +144,9 @@ import com.example.ui.theme.ShamWarning
 import com.example.utils.DocumentProcessor
 import com.example.utils.MediaStudioProcessor
 import com.example.utils.PhoneControlHelper
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import com.example.utils.GuestSessionPolicy
 import com.example.viewmodel.ChatSendState
 import com.example.viewmodel.MainAppViewModel
 import kotlinx.coroutines.launch
@@ -165,6 +170,10 @@ fun HomeAndChatScreen(
     val pendingDocName by viewModel.pendingDocName.collectAsStateWithLifecycle()
     val chatGeneratedBitmap by viewModel.generatedImageInChat.collectAsStateWithLifecycle()
     val isGeneratingChatImage by viewModel.isGeneratingChatImage.collectAsStateWithLifecycle()
+    val guestRemaining by viewModel.guestRemainingMessages.collectAsStateWithLifecycle()
+    val guestLimitNotice by viewModel.guestLimitNotice.collectAsStateWithLifecycle()
+    val guestLockPrompt by viewModel.guestLockPrompt.collectAsStateWithLifecycle()
+    val isGuest = viewModel.isGuestMode
 
     val isSendBusy = sendState is ChatSendState.Loading ||
         sendState is ChatSendState.Searching ||
@@ -182,6 +191,7 @@ fun HomeAndChatScreen(
     var isListeningMic by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showFontPickerDialog by remember { mutableStateOf(false) }
+    var showDeleteGuestConfirm by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
 
@@ -461,6 +471,53 @@ fun HomeAndChatScreen(
 
             HorizontalDivider(thickness = 0.6.dp, color = ShamSurfaceElevated)
 
+            if (isGuest) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ShamSurfaceElevated.copy(alpha = 0.72f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("guest_status_banner")
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.guest_mode_badge),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ShamEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "المتبقي في الجلسة: $guestRemaining/${GuestSessionPolicy.MAX_MESSAGES_PER_SESSION}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ShamSilverMuted,
+                            maxLines = 1
+                        )
+                    }
+                    TextButton(
+                        onClick = { onNavigate("auth_portal") },
+                        modifier = Modifier.testTag("home_guest_sign_in_button")
+                    ) {
+                        Text("دخول Google", color = ShamBlue, maxLines = 1)
+                    }
+                    IconButton(
+                        onClick = { showDeleteGuestConfirm = true },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("home_guest_delete_session_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(R.string.guest_delete_session_cta),
+                            tint = ShamWarning,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             // Main Chat Content or Clean Welcome State (Responsive bubble max width)
             BoxWithConstraints(
                 modifier = Modifier
@@ -528,11 +585,23 @@ fun HomeAndChatScreen(
                                     AssistChip(
                                         onClick = { onNavigate("sham_chat") },
                                         label = { Text("دردشة Sham Chat", maxLines = 1) },
+                                        leadingIcon = if (isGuest) {
+                                            { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = ShamWarning) }
+                                        } else null,
                                         colors = AssistChipDefaults.assistChipColors(labelColor = ShamEmerald)
                                     )
                                     AssistChip(
-                                        onClick = { showImageGenDialog = true },
+                                        onClick = {
+                                            if (isGuest) {
+                                                viewModel.promptGuestFeatureLock("توليد الصور")
+                                            } else {
+                                                showImageGenDialog = true
+                                            }
+                                        },
                                         label = { Text("توليد صورة", maxLines = 1) },
+                                        leadingIcon = if (isGuest) {
+                                            { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = ShamWarning) }
+                                        } else null,
                                         colors = AssistChipDefaults.assistChipColors(labelColor = ShamBlue)
                                     )
                                 }
@@ -750,6 +819,45 @@ fun HomeAndChatScreen(
                 }
             }
 
+            // Guest Rate Limit / Feature Lock Banner
+            val activeGuestNotice = guestLimitNotice ?: guestLockPrompt
+            AnimatedVisibility(visible = activeGuestNotice != null) {
+                activeGuestNotice?.let { notice ->
+                    ShamGlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("guest_notice_banner")
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ShamWarning
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        viewModel.dismissGuestNotices()
+                                        onNavigate("auth_portal")
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                                    modifier = Modifier.testTag("guest_notice_sign_in_btn")
+                                ) {
+                                    Text(stringResource(R.string.guest_sign_in_google_cta), maxLines = 1)
+                                }
+                                TextButton(onClick = { viewModel.dismissGuestNotices() }) {
+                                    Text("إغلاق", color = ShamSilverMuted)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Attachment Preview & Error Bar
             AnimatedVisibility(visible = pendingBitmaps.isNotEmpty() || pendingDocName != null || attachmentError != null) {
                 Column(
@@ -805,40 +913,91 @@ fun HomeAndChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
-                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.size(40.dp)
+                        onClick = {
+                            if (isGuest) {
+                                viewModel.promptGuestFeatureLock("تحليل الصور")
+                            } else {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                        },
+                        modifier = Modifier.size(40.dp).testTag("home_attach_image_btn")
                     ) {
-                        Icon(Icons.Outlined.Image, contentDescription = "إرفاق صورة", tint = ShamEmerald, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Outlined.Image,
+                            contentDescription = "إرفاق صورة",
+                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     IconButton(
-                        onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                        modifier = Modifier.size(40.dp)
+                        onClick = {
+                            if (isGuest) {
+                                viewModel.promptGuestFeatureLock("تحليل الفيديو")
+                            } else {
+                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            }
+                        },
+                        modifier = Modifier.size(40.dp).testTag("home_attach_video_btn")
                     ) {
-                        Icon(Icons.Outlined.VideoLibrary, contentDescription = "تحليل فيديو", tint = ShamEmerald, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Outlined.VideoLibrary,
+                            contentDescription = "تحليل فيديو",
+                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     IconButton(
-                        onClick = { docPicker.launch(arrayOf("*/*")) },
-                        modifier = Modifier.size(40.dp)
+                        onClick = {
+                            if (isGuest) {
+                                viewModel.promptGuestFeatureLock("إرفاق مستند")
+                            } else {
+                                docPicker.launch(arrayOf("*/*"))
+                            }
+                        },
+                        modifier = Modifier.size(40.dp).testTag("home_attach_doc_btn")
                     ) {
-                        Icon(Icons.Outlined.AttachFile, contentDescription = "إرفاق مستند", tint = ShamEmerald, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Outlined.AttachFile,
+                            contentDescription = "إرفاق مستند",
+                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     IconButton(
-                        onClick = { showImageGenDialog = true },
-                        modifier = Modifier.size(40.dp)
+                        onClick = {
+                            if (isGuest) {
+                                viewModel.promptGuestFeatureLock("توليد الصور")
+                            } else {
+                                showImageGenDialog = true
+                            }
+                        },
+                        modifier = Modifier.size(40.dp).testTag("home_generate_image_btn")
                     ) {
-                        Icon(Icons.Outlined.AutoFixHigh, contentDescription = "توليد صورة", tint = ShamEmerald, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Outlined.AutoFixHigh,
+                            contentDescription = "توليد صورة",
+                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     Spacer(Modifier.weight(1f))
                     FilterChip(
-                        selected = forceSearch,
+                        selected = !isGuest && forceSearch,
                         onClick = { viewModel.setForceWebSearch(!forceSearch) },
                         label = { Text("بحث ويب", style = MaterialTheme.typography.labelMedium) },
-                        leadingIcon = { Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                        leadingIcon = {
+                            Icon(
+                                if (isGuest) Icons.Outlined.Lock else Icons.Outlined.Public,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ShamEmerald.copy(alpha = 0.18f),
                             selectedLabelColor = ShamEmerald,
                             selectedLeadingIconColor = ShamEmerald
-                        )
+                        ),
+                        modifier = Modifier.testTag("home_web_search_chip")
                     )
                 }
 
@@ -1080,6 +1239,32 @@ fun HomeAndChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showImageGenDialog = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showDeleteGuestConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteGuestConfirm = false },
+            containerColor = ShamSurfaceDark,
+            title = { Text(stringResource(R.string.guest_delete_session_cta), color = ShamSilverBright) },
+            text = {
+                Text(
+                    "سيتم مسح جميع محادثات الزائر الحالية وإعادة تعيين عداد الجلسة على هذا الجهاز.",
+                    color = ShamSilverMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteGuestConfirm = false
+                        viewModel.deleteGuestSessionAndChats()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_guest_session_button")
+                ) { Text("حذف الجلسة", color = ShamWarning) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteGuestConfirm = false }) { Text("إلغاء", color = ShamSilverMuted) }
             }
         )
     }

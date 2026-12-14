@@ -11,4 +11,12 @@
     <string name="reminders_channel_name">التذكيرات والمنبه والتحديثات</string>
     <string name="sham_chat_channel_name">رسائل Sham Chat والتنبيهات الفورية</string>
     <string name="support_channel_name">تذاكر الدعم الفني والبلاغات</string>
+    <string name="guest_mode_badge">الوضع الحالي: زائر (المحادثة النصية المجانية)</string>
+    <string name="guest_sign_in_google_cta">تسجيل الدخول بحساب Google</string>
+    <string name="guest_delete_session_cta">إنهاء وحذف جلسة الزائر</string>
+    <string name="guest_feature_locked_title">ميزة تتطلب تسجيل الدخول</string>
+    <string name="guest_feature_locked_subtitle">هذه الميزة متاحة فقط بعد تسجيل الدخول بحساب Google. يمكنك متابعة المحادثة النصية المجانية كزائر أو تسجيل الدخول لفتح جميع الأدوات والمزامنة السحابية.</string>
+    <string name="guest_migration_title">نقل محادثات الضيف</string>
+    <string name="guest_migration_confirm">حفظ ونقل محادثات الضيف إلى حسابي</string>
+    <string name="guest_migration_discard">تجاهل وحذف محادثات الضيف</string>
 </resources>

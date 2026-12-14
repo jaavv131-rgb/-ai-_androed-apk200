@@ -5,7 +5,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "conversations")
+@Entity(
+    tableName = "conversations",
+    indices = [Index("ownerScopeKey")]
+)
 data class ConversationEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -13,6 +16,7 @@ data class ConversationEntity(
     val lastPreview: String,
     val messageCount: Int = 0,
     val syncedToCloud: Boolean = false,
+    val ownerScopeKey: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -206,30 +210,3 @@ data class ReleaseRecordEntity(
     val signatureVerified: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
-
-@Entity(
-    tableName = "verification_requests",
-    indices = [Index("userScopeKey"), Index("status"), Index("createdAtMillis")]
-)
-data class VerificationRequestEntity(
-    @PrimaryKey val requestId: String,
-    val userScopeKey: String,
-    val purpose: String, // SIGN_UP, SIGN_IN, LINK_PHONE, LINK_EMAIL
-    val channel: String, // SMS, WHATSAPP, EMAIL
-    val destinationMasked: String,
-    val destinationHash: String,
-    val status: String, // PENDING_DISPATCH, DISPATCHED, DELIVERED, VERIFYING, VERIFIED, FAILED, EXPIRED, CANCELLED, LOCKED_OUT, SUPERSEDED
-    val otpAgentDispatchId: String = "",
-    val deliveryMessage: String = "",
-    val attemptsUsed: Int = 0,
-    val maxAttempts: Int = 5,
-    val ttlSeconds: Int = 300,
-    val resendCooldownSeconds: Int = 60,
-    val resendCount: Int = 0,
-    val createdAtMillis: Long = System.currentTimeMillis(),
-    val expiresAtMillis: Long = System.currentTimeMillis() + 300_000L,
-    val lastAttemptAtMillis: Long = 0L,
-    val verifiedAtMillis: Long = 0L,
-    val consumed: Boolean = false
-)
-

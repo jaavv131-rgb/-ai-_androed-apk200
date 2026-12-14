@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,13 +73,14 @@ import com.example.di.ShamContainer
 import com.example.security.configureAppCheck
 import com.example.service.ShamNotificationHelper
 import com.example.service.ShamSyncWorker
+import com.example.ui.components.GuestMigrationDialog
+import com.example.ui.components.GuestSignedInRequiredScreen
 import com.example.ui.components.ShamBackgroundScaffoldSurface
 import com.example.ui.components.ShamIntroSplashOverlay
 import com.example.ui.components.ShamUnifiedIcon
 import com.example.ui.components.attemptAutoSignIn
 import com.example.ui.components.signOutGoogle
 import com.example.ui.screens.AccountInfoScreen
-import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AgentsHubScreen
 import com.example.ui.screens.AuthPortalScreen
 import com.example.ui.screens.BrowserAndSearchScreen
@@ -99,10 +99,8 @@ import com.example.ui.screens.ShamChatScreen
 import com.example.ui.screens.ShamCommandScreen
 import com.example.ui.screens.ShamReportDialog
 import com.example.ui.screens.ShamVisionScreen
-import com.example.ui.screens.SignInMethodsScreen
 import com.example.ui.screens.SocialHubScreen
 import com.example.ui.screens.SupportAndReportsScreen
-import com.example.ui.screens.VerificationAgentSettingsScreen
 import com.example.ui.screens.VoiceAssistantScreen
 import com.example.ui.theme.ShamAITheme
 import com.example.ui.theme.ShamEmerald
@@ -115,7 +113,6 @@ import com.example.viewmodel.MainAppViewModel
 import com.example.viewmodel.ShamAuthViewModel
 import com.example.viewmodel.ShamCommunityViewModel
 import com.example.viewmodel.ToolsWorkspaceViewModel
-import com.example.viewmodel.VerificationAgentViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -129,8 +126,6 @@ object ShamRoutes {
     const val SETTINGS = "settings"
     const val AUTH = "auth_portal"
     const val ACCOUNT_INFO = "account_info"
-    const val SIGN_IN_METHODS = "sign_in_methods"
-    const val VERIFICATION_AGENT = "verification_agent"
     const val AGENTS = "agents"
     const val FONTS = "fonts_appearance"
     const val VOICE = "voice"
@@ -147,7 +142,6 @@ object ShamRoutes {
     const val SHAM_CHAT = "sham_chat"
     const val SUPPORT_CENTER = "support_center"
     const val REPORTS = "reports"
-    const val ADMIN_PANEL = "admin_panel"
 }
 
 private data class BottomNavDest(
@@ -250,7 +244,7 @@ class MainActivity : ComponentActivity() {
                     factory = object : ViewModelProvider.Factory {
                         @Suppress("UNCHECKED_CAST")
                         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                            return CodingStudioViewModel(container) as T
+                            return CodingStudioViewModel(container, currentUserId) as T
                         }
                     }
                 )
@@ -272,17 +266,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
-                val verificationAgentVm: VerificationAgentViewModel = viewModel(
-                    key = "verif_agent_$sessionKey",
-                    factory = object : ViewModelProvider.Factory {
-                        @Suppress("UNCHECKED_CAST")
-                        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                            return VerificationAgentViewModel(container) as T
-                        }
-                    }
-                )
                 val settings by mainVm.settings.collectAsStateWithLifecycle()
                 val observedProfile by communityVm.myUserProfile.collectAsStateWithLifecycle()
+                val pendingGuestMigrationCount by mainVm.pendingGuestMigrationCount.collectAsStateWithLifecycle()
 
                 LaunchedEffect(currentUserId, observedProfile?.minSessionEpoch) {
                     val uid = currentUserId ?: return@LaunchedEffect
@@ -312,11 +298,21 @@ class MainActivity : ComponentActivity() {
                             codingStudioViewModel = codingStudioVm,
                             accountViewModel = accountVm,
                             shamAuthViewModel = shamAuthVm,
-                            verificationAgentViewModel = verificationAgentVm,
                             incomingIntent = incomingIntent,
                             onIntentConsumed = { latestIntentFlow.value = null },
                             onRefreshAuth = { currentUserId = Firebase.auth.currentUser?.uid }
                         )
+
+                        var migrationDismissed by remember(currentUserId) { mutableStateOf(false) }
+                        if (currentUserId != null && pendingGuestMigrationCount > 0 && !migrationDismissed) {
+                            GuestMigrationDialog(
+                                guestChatCount = pendingGuestMigrationCount,
+                                isBusy = false,
+                                onMigrate = { mainVm.migrateGuestChatsToUser() },
+                                onDiscard = { mainVm.discardGuestChats() },
+                                onDismissLater = { migrationDismissed = true }
+                            )
+                        }
 
                         ShamIntroSplashOverlay(
                             visible = showColdLaunchSplash,
@@ -336,6 +332,27 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun GuardedSignedInRoute(
+    isGuest: Boolean,
+    featureTitle: String,
+    onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    if (isGuest) {
+        GuestSignedInRequiredScreen(
+            featureTitle = featureTitle,
+            onAuthSuccess = onAuthSuccess,
+            onContinueAsGuest = onContinueAsGuest,
+            onBack = onBack
+        )
+    } else {
+        content()
+    }
+}
+
+@Composable
 private fun ShamAppShell(
     container: ShamContainer,
     mainViewModel: MainAppViewModel,
@@ -344,16 +361,14 @@ private fun ShamAppShell(
     codingStudioViewModel: CodingStudioViewModel,
     accountViewModel: AccountManagementViewModel,
     shamAuthViewModel: ShamAuthViewModel,
-    verificationAgentViewModel: VerificationAgentViewModel,
     incomingIntent: Intent?,
     onIntentConsumed: () -> Unit,
     onRefreshAuth: () -> Unit
 ) {
-    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ShamRoutes.HOME
-    val isAdmin by communityViewModel.isAdmin.collectAsStateWithLifecycle()
+    val isGuest = mainViewModel.isGuestMode
     var pendingReportTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val primaryTabs = remember {
@@ -383,8 +398,12 @@ private fun ShamAppShell(
         val intent = incomingIntent ?: return@LaunchedEffect
         val dataUri = intent.data
         if (dataUri != null && dataUri.scheme == "shamai" && dataUri.host == "oauth") {
-            toolsViewModel.handleSocialOAuthCallback(dataUri)
-            navigateToRoute(ShamRoutes.SOCIAL_HUB)
+            if (!isGuest) {
+                toolsViewModel.handleSocialOAuthCallback(dataUri)
+                navigateToRoute(ShamRoutes.SOCIAL_HUB)
+            } else {
+                navigateToRoute(ShamRoutes.AUTH)
+            }
             onIntentConsumed()
             return@LaunchedEffect
         }
@@ -502,6 +521,10 @@ private fun ShamAppShell(
                             .consumeWindowInsets(innerPadding)
                             .imePadding()
                     ) {
+                        val openAuth: () -> Unit = { navigateToRoute(ShamRoutes.AUTH) }
+                        val continueAsGuest: () -> Unit = { navigateToRoute(ShamRoutes.HOME) }
+                        val popBack: () -> Unit = { navController.popBackStack() }
+
                         NavHost(
                             navController = navController,
                             startDestination = ShamRoutes.HOME,
@@ -513,8 +536,12 @@ private fun ShamAppShell(
                                     viewModel = mainViewModel,
                                     onNavigate = navigateToRoute,
                                     onOpenUrlInBrowser = { url ->
-                                        toolsViewModel.addTab(url)
-                                        navController.navigate(ShamRoutes.BROWSER)
+                                        if (isGuest) {
+                                            mainViewModel.promptGuestFeatureLock("المتصفح الذكي")
+                                        } else {
+                                            toolsViewModel.addTab(url)
+                                            navController.navigate(ShamRoutes.BROWSER)
+                                        }
                                     }
                                 )
                             }
@@ -525,14 +552,13 @@ private fun ShamAppShell(
                                         mainViewModel.selectConversation(convId)
                                         navigateToRoute(ShamRoutes.HOME)
                                     },
-                                    onBack = { navController.popBackStack() }
+                                    onBack = popBack
                                 )
                             }
                             composable(ShamRoutes.COMMAND) {
-                                ShamCommandScreen(
-                                    viewModel = mainViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "Sham Command", onRefreshAuth, continueAsGuest, popBack) {
+                                    ShamCommandScreen(viewModel = mainViewModel, onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.PROFILE) {
                                 ProfileScreen(
@@ -543,10 +569,7 @@ private fun ShamAppShell(
                                     onOpenLibrary = { navigateToRoute(ShamRoutes.LIBRARY) },
                                     onOpenShamChat = { navigateToRoute(ShamRoutes.SHAM_CHAT) },
                                     onOpenSupport = { navigateToRoute(ShamRoutes.SUPPORT_CENTER) },
-                                    onOpenAdminPanel = { navigateToRoute(ShamRoutes.ADMIN_PANEL) },
                                     onOpenAccountInfo = { navigateToRoute(ShamRoutes.ACCOUNT_INFO) },
-                                    onOpenSignInMethods = { navigateToRoute(ShamRoutes.SIGN_IN_METHODS) },
-                                    onOpenAuthPortal = { navigateToRoute(ShamRoutes.AUTH) },
                                     onAuthChanged = onRefreshAuth
                                 )
                             }
@@ -557,171 +580,154 @@ private fun ShamAppShell(
                                         onRefreshAuth()
                                         navController.popBackStack()
                                     },
-                                    onOpenVerificationAgentSettings = {
-                                        navigateToRoute(ShamRoutes.VERIFICATION_AGENT)
-                                    },
-                                    onBack = { navController.popBackStack() }
+                                    onBack = popBack
                                 )
                             }
                             composable(ShamRoutes.ACCOUNT_INFO) {
-                                AccountInfoScreen(
-                                    viewModel = accountViewModel,
-                                    onOpenAuthPortal = { navigateToRoute(ShamRoutes.AUTH) },
-                                    onOpenSignInMethods = { navigateToRoute(ShamRoutes.SIGN_IN_METHODS) },
-                                    onAuthChanged = onRefreshAuth,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(ShamRoutes.SIGN_IN_METHODS) {
-                                SignInMethodsScreen(
-                                    viewModel = accountViewModel,
-                                    onOpenAuthPortal = { navigateToRoute(ShamRoutes.AUTH) },
-                                    onAuthChanged = onRefreshAuth,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(ShamRoutes.VERIFICATION_AGENT) {
-                                VerificationAgentSettingsScreen(
-                                    viewModel = verificationAgentViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "معلومات الحساب", onRefreshAuth, continueAsGuest, popBack) {
+                                    AccountInfoScreen(
+                                        viewModel = accountViewModel,
+                                        onAuthChanged = onRefreshAuth,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.AGENTS) {
                                 AgentsHubScreen(
                                     viewModel = mainViewModel,
-                                    isAdmin = isAdmin,
                                     onNavigate = navigateToRoute,
-                                    onBack = { navController.popBackStack() }
+                                    onBack = popBack
                                 )
                             }
                             composable(ShamRoutes.SETTINGS) {
                                 SettingsAndSupportScreen(
                                     mainViewModel = mainViewModel,
                                     toolsViewModel = toolsViewModel,
-                                    isAdmin = isAdmin,
                                     onOpenFontsScreen = { navController.navigate(ShamRoutes.FONTS) },
                                     onOpenMerchantScreen = { navController.navigate(ShamRoutes.MERCHANT) },
                                     onOpenSupportCenter = { navController.navigate(ShamRoutes.SUPPORT_CENTER) },
                                     onOpenReportsCenter = { navController.navigate(ShamRoutes.REPORTS) },
-                                    onOpenAdminPanel = { navController.navigate(ShamRoutes.ADMIN_PANEL) },
                                     onOpenAccountInfo = { navController.navigate(ShamRoutes.ACCOUNT_INFO) },
-                                    onOpenSignInMethods = { navController.navigate(ShamRoutes.SIGN_IN_METHODS) },
-                                    onOpenAuthPortal = { navController.navigate(ShamRoutes.AUTH) },
-                                    onOpenVerificationAgent = { navController.navigate(ShamRoutes.VERIFICATION_AGENT) },
+                                    onOpenAuthPortal = openAuth,
                                     onAuthChanged = onRefreshAuth,
-                                    onBack = { navController.popBackStack() }
+                                    onBack = popBack
                                 )
                             }
                             composable(ShamRoutes.FONTS) {
                                 FontsAppearanceScreen(
                                     viewModel = mainViewModel,
-                                    onBack = { navController.popBackStack() }
+                                    onBack = popBack
                                 )
                             }
                             composable(ShamRoutes.VOICE) {
-                                VoiceAssistantScreen(
-                                    viewModel = mainViewModel,
-                                    onNavigateRoute = navigateToRoute,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "المحادثة الصوتية", onRefreshAuth, continueAsGuest, popBack) {
+                                    VoiceAssistantScreen(
+                                        viewModel = mainViewModel,
+                                        onNavigateRoute = navigateToRoute,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.VISION) {
-                                ShamVisionScreen(
-                                    viewModel = mainViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "مشاركة وتحليل الشاشة", onRefreshAuth, continueAsGuest, popBack) {
+                                    ShamVisionScreen(viewModel = mainViewModel, onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.BROWSER) {
-                                BrowserAndSearchScreen(
-                                    viewModel = toolsViewModel,
-                                    initialSearchTab = false,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "المتصفح الذكي", onRefreshAuth, continueAsGuest, popBack) {
+                                    BrowserAndSearchScreen(
+                                        viewModel = toolsViewModel,
+                                        initialSearchTab = false,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.BROWSER_SEARCH) {
-                                BrowserAndSearchScreen(
-                                    viewModel = toolsViewModel,
-                                    initialSearchTab = true,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "البحث الذكي", onRefreshAuth, continueAsGuest, popBack) {
+                                    BrowserAndSearchScreen(
+                                        viewModel = toolsViewModel,
+                                        initialSearchTab = true,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.MEDIA_STUDIO) {
-                                MediaStudioScreen(
-                                    viewModel = toolsViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "استوديو الصور والفيديو", onRefreshAuth, continueAsGuest, popBack) {
+                                    MediaStudioScreen(viewModel = toolsViewModel, onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.FILES) {
-                                FilesManagerScreen(
-                                    viewModel = toolsViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "إدارة الملفات", onRefreshAuth, continueAsGuest, popBack) {
+                                    FilesManagerScreen(viewModel = toolsViewModel, onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.PHONE_CONTROL) {
-                                PhoneControlScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "إدارة الهاتف", onRefreshAuth, continueAsGuest, popBack) {
+                                    PhoneControlScreen(onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.CODING_LAB) {
-                                CodingStudioScreen(
-                                    viewModel = codingStudioViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "استوديو البرمجة", onRefreshAuth, continueAsGuest, popBack) {
+                                    CodingStudioScreen(viewModel = codingStudioViewModel, onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.DAILY_TOOLS) {
-                                DailyToolsScreen(
-                                    viewModel = toolsViewModel,
-                                    container = container,
-                                    onOpenFilesScreen = { navController.navigate(ShamRoutes.FILES) },
-                                    onOpenMediaCompressor = { navController.navigate(ShamRoutes.MEDIA_STUDIO) },
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "الأدوات اليومية", onRefreshAuth, continueAsGuest, popBack) {
+                                    DailyToolsScreen(
+                                        viewModel = toolsViewModel,
+                                        container = container,
+                                        onOpenFilesScreen = { navController.navigate(ShamRoutes.FILES) },
+                                        onOpenMediaCompressor = { navController.navigate(ShamRoutes.MEDIA_STUDIO) },
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.MERCHANT) {
-                                MerchantModeScreen(
-                                    viewModel = toolsViewModel,
-                                    container = container,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "وضع التجار", onRefreshAuth, continueAsGuest, popBack) {
+                                    MerchantModeScreen(
+                                        viewModel = toolsViewModel,
+                                        container = container,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.SOCIAL_HUB) {
-                                SocialHubScreen(
-                                    viewModel = toolsViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "Sham Social Manager", onRefreshAuth, continueAsGuest, popBack) {
+                                    SocialHubScreen(viewModel = toolsViewModel, onBack = popBack)
+                                }
                             }
                             composable(ShamRoutes.SHAM_CHAT) {
-                                ShamChatScreen(
-                                    viewModel = communityViewModel,
-                                    onOpenSupport = { navigateToRoute(ShamRoutes.SUPPORT_CENTER) },
-                                    onOpenReport = { targetType, targetId ->
-                                        pendingReportTarget = targetType to targetId
-                                    },
-                                    onOpenAuthPortal = { navigateToRoute(ShamRoutes.AUTH) },
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "Sham Chat", onRefreshAuth, continueAsGuest, popBack) {
+                                    ShamChatScreen(
+                                        viewModel = communityViewModel,
+                                        onOpenSupport = { navigateToRoute(ShamRoutes.SUPPORT_CENTER) },
+                                        onOpenReport = { targetType, targetId ->
+                                            pendingReportTarget = targetType to targetId
+                                        },
+                                        onAuthSuccess = onRefreshAuth,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.SUPPORT_CENTER) {
-                                SupportAndReportsScreen(
-                                    viewModel = communityViewModel,
-                                    initialTab = 0,
-                                    onOpenAuthPortal = { navigateToRoute(ShamRoutes.AUTH) },
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "مركز الدعم", onRefreshAuth, continueAsGuest, popBack) {
+                                    SupportAndReportsScreen(
+                                        viewModel = communityViewModel,
+                                        initialTab = 0,
+                                        onAuthSuccess = onRefreshAuth,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                             composable(ShamRoutes.REPORTS) {
-                                SupportAndReportsScreen(
-                                    viewModel = communityViewModel,
-                                    initialTab = 1,
-                                    onOpenAuthPortal = { navigateToRoute(ShamRoutes.AUTH) },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(ShamRoutes.ADMIN_PANEL) {
-                                AdminPanelScreen(
-                                    viewModel = communityViewModel,
-                                    onBack = { navController.popBackStack() }
-                                )
+                                GuardedSignedInRoute(isGuest, "البلاغات", onRefreshAuth, continueAsGuest, popBack) {
+                                    SupportAndReportsScreen(
+                                        viewModel = communityViewModel,
+                                        initialTab = 1,
+                                        onAuthSuccess = onRefreshAuth,
+                                        onBack = popBack
+                                    )
+                                }
                             }
                         }
 

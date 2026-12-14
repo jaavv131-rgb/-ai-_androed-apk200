@@ -14,8 +14,30 @@ interface ShamDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
+    @Query("SELECT * FROM conversations WHERE ownerScopeKey = :scopeKey ORDER BY updatedAt DESC")
+    fun observeConversationsForScope(scopeKey: String): Flow<List<ConversationEntity>>
+
     @Query("SELECT * FROM conversations WHERE title LIKE '%' || :query || '%' OR lastPreview LIKE '%' || :query || '%' ORDER BY updatedAt DESC")
     fun searchConversations(query: String): Flow<List<ConversationEntity>>
+
+    @Query(
+        "SELECT * FROM conversations WHERE ownerScopeKey = :scopeKey " +
+            "AND (title LIKE '%' || :query || '%' OR lastPreview LIKE '%' || :query || '%') " +
+            "ORDER BY updatedAt DESC"
+    )
+    fun searchConversationsForScope(scopeKey: String, query: String): Flow<List<ConversationEntity>>
+
+    @Query("SELECT COUNT(*) FROM conversations WHERE ownerScopeKey = :scopeKey")
+    suspend fun countConversationsForScope(scopeKey: String): Int
+
+    @Query("UPDATE conversations SET ownerScopeKey = :toScope WHERE ownerScopeKey = :fromScope")
+    suspend fun reassignConversationScope(fromScope: String, toScope: String)
+
+    @Query("UPDATE conversations SET ownerScopeKey = :userScope WHERE ownerScopeKey = ''")
+    suspend fun claimLegacyConversationsForUser(userScope: String)
+
+    @Query("DELETE FROM conversations WHERE ownerScopeKey = :scopeKey")
+    suspend fun deleteConversationsByScope(scopeKey: String)
 
     @Upsert
     suspend fun upsertConversation(conversation: ConversationEntity)
@@ -214,32 +236,4 @@ interface ShamDao {
 
     @Query("DELETE FROM clipboard_items")
     suspend fun wipeClipboard()
-
-    // Sham Verification Agent Requests (no plaintext OTPs stored)
-    @Query("SELECT * FROM verification_requests ORDER BY createdAtMillis DESC LIMIT 50")
-    fun observeVerificationRequests(): Flow<List<VerificationRequestEntity>>
-
-    @Query("SELECT * FROM verification_requests WHERE requestId = :requestId LIMIT 1")
-    suspend fun getVerificationRequestOnce(requestId: String): VerificationRequestEntity?
-
-    @Upsert
-    suspend fun upsertVerificationRequest(request: VerificationRequestEntity)
-
-    @Query(
-        "UPDATE verification_requests SET status = 'SUPERSEDED', deliveryMessage = 'تم استبدال الطلب بطلب أحدث' " +
-            "WHERE userScopeKey = :userScopeKey AND requestId != :exceptRequestId " +
-            "AND status IN ('PENDING_DISPATCH', 'DISPATCHED', 'DELIVERED')"
-    )
-    suspend fun supersedeOpenRequestsForScope(userScopeKey: String, exceptRequestId: String)
-
-    @Query(
-        "UPDATE verification_requests SET status = 'EXPIRED', deliveryMessage = 'انتهت صلاحية طلب التحقق' " +
-            "WHERE expiresAtMillis <= :nowMillis AND consumed = 0 " +
-            "AND status IN ('PENDING_DISPATCH', 'DISPATCHED', 'DELIVERED', 'VERIFYING')"
-    )
-    suspend fun expireElapsedRequests(nowMillis: Long)
-
-    @Query("DELETE FROM verification_requests")
-    suspend fun clearVerificationRequests()
 }
-

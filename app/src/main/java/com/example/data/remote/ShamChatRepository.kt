@@ -38,7 +38,6 @@ class ShamChatRepository(
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     companion object {
-        const val BOOTSTRAPPED_ADMIN_EMAIL = "kkkbkbjbgvvhbh@gmail.com"
         private const val MAX_INLINE_BASE64_CHARS = 440_000
     }
 
@@ -828,29 +827,28 @@ class ShamChatRepository(
         }
     }
 
-    suspend fun addSupportTicketReply(ticketId: String, body: String, asAdmin: Boolean): Result<Unit> {
+    suspend fun addSupportTicketReply(ticketId: String, body: String): Result<Unit> {
         val safeId = sanitizeId(ticketId)
         val replyId = sanitizeId("rp_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}")
         val ticketRef = db.collection("support_tickets").document(safeId)
         val replyRef = ticketRef.collection("replies").document(replyId)
         return try {
             val uid = requireUid()
-            val name = if (asAdmin) "فريق دعم Sham AI" else (auth.currentUser?.displayName ?: "المستخدم")
+            val name = auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "المستخدم"
             replyRef.set(
                 mapOf(
                     "ticketId" to safeId,
                     "senderId" to uid,
                     "senderName" to name.take(80),
-                    "fromAdmin" to asAdmin,
+                    "fromAdmin" to false,
                     "body" to body.trim().take(3000),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            val ticketUpdate = buildMap<String, Any> {
-                put("lastReplyPreview", body.trim().take(160))
-                put("updatedAt", FieldValue.serverTimestamp())
-                if (asAdmin) put("status", "answered")
-            }
+            val ticketUpdate = mapOf(
+                "lastReplyPreview" to body.trim().take(160),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
             ticketRef.update(ticketUpdate).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -859,181 +857,5 @@ class ShamChatRepository(
             handleFirestoreError(e, OperationType.WRITE, replyRef.path)
             Result.failure(e)
         }
-    }
-
-    fun observeAnnouncements(): Flow<List<AppAnnouncementDto>> = flow {
-        requireUid()
-        emitAll(
-            db.collection("app_announcements")
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(AppAnnouncementDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                }
-                .catch { error ->
-                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-                    if (fe == null && error is CancellationException) throw error
-                    emit(emptyList())
-                }
-        )
-    }
-
-    // --- Admin Controls (strictly validated on Firestore server rules) ---
-    suspend fun checkIsAdmin(): Boolean {
-        val user = auth.currentUser ?: return false
-        if (user.isEmailVerified && user.email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)) {
-            return true
-        }
-        return try {
-            db.collection("admins").document(user.uid).get().await().exists()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    suspend fun adminFetchAllUsers(): Result<List<UserProfileDto>> = try {
-        val snap = db.collection("users").get().await()
-        Result.success(snap.toObjects(UserProfileDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.LIST, "users")
-        Result.failure(e)
-    }
-
-    suspend fun adminFetchBannedUsers(): Result<List<BannedUserDto>> = try {
-        val snap = db.collection("banned_users").get().await()
-        Result.success(snap.toObjects(BannedUserDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminBanUser(targetUid: String, reason: String): Result<Unit> = try {
-        val uid = requireUid()
-        db.collection("banned_users").document(sanitizeId(targetUid)).set(
-            mapOf(
-                "targetUid" to targetUid,
-                "reason" to reason.trim().take(400).ifBlank { "مخالفة سياسة الاستخدام" },
-                "bannedBy" to uid,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminUnbanUser(targetUid: String): Result<Unit> = try {
-        db.collection("banned_users").document(sanitizeId(targetUid)).delete().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminFetchAllReports(): Result<List<UserReportDto>> = try {
-        val snap = db.collection("reports").get().await()
-        val list = snap.toObjects(UserReportDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-        Result.success(list)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminUpdateReportStatus(reportId: String, status: String, adminNote: String): Result<Unit> = try {
-        db.collection("reports").document(sanitizeId(reportId)).update(
-            mapOf(
-                "status" to status,
-                "adminNote" to adminNote.trim().take(500),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminFetchAllTickets(): Result<List<SupportTicketDto>> = try {
-        val snap = db.collection("support_tickets").get().await()
-        val list = snap.toObjects(SupportTicketDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
-        Result.success(list)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminUpdateTicketStatus(ticketId: String, status: String): Result<Unit> = try {
-        db.collection("support_tickets").document(sanitizeId(ticketId)).update(
-            mapOf(
-                "status" to status,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminDeleteReportedContent(targetType: String, targetId: String): Result<Unit> = try {
-        when (targetType) {
-            "status" -> db.collection("sham_statuses").document(sanitizeId(targetId)).delete().await()
-            "chat" -> db.collection("sham_chats").document(sanitizeId(targetId)).delete().await()
-            "message" -> {
-                val parts = targetId.split("/")
-                if (parts.size == 2) {
-                    db.collection("sham_chats").document(sanitizeId(parts[0]))
-                        .collection("messages").document(sanitizeId(parts[1]))
-                        .delete().await()
-                }
-            }
-        }
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    suspend fun adminPublishAnnouncement(
-        title: String,
-        body: String,
-        kind: String,
-        versionName: String? = null,
-        downloadUrl: String? = null,
-        sha256: String? = null
-    ): Result<Unit> = try {
-        val uid = requireUid()
-        val id = sanitizeId("ann_${System.currentTimeMillis()}")
-        val payload = buildMap<String, Any> {
-            put("title", title.trim().take(160))
-            put("body", body.trim().take(4000))
-            put("kind", kind)
-            if (!versionName.isNullOrBlank()) put("versionName", versionName.trim().take(40))
-            if (!downloadUrl.isNullOrBlank()) put("downloadUrl", downloadUrl.trim().take(500))
-            if (!sha256.isNullOrBlank()) put("sha256", sha256.trim().take(128))
-            put("authorId", uid)
-            put("createdAt", FieldValue.serverTimestamp())
-        }
-        db.collection("app_announcements").document(id).set(payload).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
     }
 }
