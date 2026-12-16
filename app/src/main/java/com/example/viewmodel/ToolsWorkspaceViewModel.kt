@@ -171,19 +171,16 @@ class ToolsWorkspaceViewModel(
     private val _updateStatus = MutableStateFlow<String?>(null)
     val updateStatus: StateFlow<String?> = _updateStatus.asStateFlow()
 
-    val isGuestMode: Boolean get() = currentUserId == null
+    val isGuestMode: Boolean get() = false
 
     init {
-        if (currentUserId != null) {
-            seedSocialPlatformsIfEmpty()
-        }
+        seedSocialPlatformsIfEmpty()
     }
 
-    private fun requireSignedIn(actionName: String, onBlocked: (String) -> Unit): Boolean {
-        if (currentUserId != null) return true
-        onBlocked("ميزة «$actionName» تتطلب تسجيل الدخول بحساب Google.")
-        return false
-    }
+    private fun requireSignedIn(
+        @Suppress("UNUSED_PARAMETER") actionName: String,
+        @Suppress("UNUSED_PARAMETER") onBlocked: (String) -> Unit
+    ): Boolean = true
 
     private fun seedSocialPlatformsIfEmpty() {
         viewModelScope.launch {
@@ -574,7 +571,6 @@ class ToolsWorkspaceViewModel(
 
     // --- Daily Tools CRUD ---
     fun saveNote(title: String, body: String, category: String = "عام") {
-        if (currentUserId == null) return
         if (title.isBlank() && body.isBlank()) return
         viewModelScope.launch {
             val note = NoteEntity(
@@ -584,19 +580,18 @@ class ToolsWorkspaceViewModel(
                 category = category.ifBlank { "عام" }
             )
             dao.upsertNote(note)
-            if (webSearch.isOnline()) {
+            if (currentUserId != null && webSearch.isOnline()) {
                 syncRepo.syncNote(note).onSuccess { dao.upsertNote(note.copy(syncedToCloud = true)) }
             }
         }
     }
 
     fun deleteNote(id: String) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.deleteNote(id) }
     }
 
     fun addReminder(title: String, minutesFromNow: Int) {
-        if (currentUserId == null || title.isBlank()) return
+        if (title.isBlank()) return
         viewModelScope.launch {
             val trigger = System.currentTimeMillis() + minutesFromNow.coerceAtLeast(1) * 60_000L
             val id = UUID.randomUUID().toString()
@@ -606,29 +601,26 @@ class ToolsWorkspaceViewModel(
     }
 
     fun toggleReminder(item: ReminderEntity) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.upsertReminder(item.copy(completed = !item.completed)) }
     }
 
     fun deleteReminder(id: String) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.deleteReminder(id) }
     }
 
     fun addExpense(title: String, amount: Double, currency: String, category: String) {
-        if (currentUserId == null || title.isBlank()) return
+        if (title.isBlank()) return
         viewModelScope.launch {
             dao.upsertExpense(ExpenseEntity(UUID.randomUUID().toString(), title, amount, currency, category))
         }
     }
 
     fun deleteExpense(id: String) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.deleteExpense(id) }
     }
 
     fun saveEncryptedPassword(service: String, username: String, rawSecret: String, notes: String = "") {
-        if (currentUserId == null || service.isBlank() || rawSecret.isBlank()) return
+        if (service.isBlank() || rawSecret.isBlank()) return
         viewModelScope.launch {
             val encrypted = KeystoreCrypto.encrypt(rawSecret)
             dao.upsertPassword(PasswordEntryEntity(UUID.randomUUID().toString(), service, username, encrypted, notes))
@@ -636,49 +628,43 @@ class ToolsWorkspaceViewModel(
     }
 
     fun decryptPassword(encrypted: String): String {
-        if (currentUserId == null) return "يتطلب تسجيل الدخول بحساب Google"
         return runCatching { KeystoreCrypto.decrypt(encrypted) }.getOrDefault("تعذر فك التشفير")
     }
 
     fun deletePassword(id: String) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.deletePassword(id) }
     }
 
     fun addClipboardItem(content: String) {
-        if (currentUserId == null || content.isBlank()) return
+        if (content.isBlank()) return
         viewModelScope.launch { dao.upsertClipboard(ClipboardEntryEntity(UUID.randomUUID().toString(), content)) }
     }
 
     fun toggleClipboardPin(item: ClipboardEntryEntity) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.upsertClipboard(item.copy(pinned = !item.pinned)) }
     }
 
     fun deleteClipboardItem(id: String) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.deleteClipboard(id) }
     }
 
     // --- Merchant Mode CRUD ---
     fun saveMerchantProduct(name: String, barcode: String, buyPrice: Double, sellPrice: Double, stock: Int, category: String) {
-        if (currentUserId == null || name.isBlank()) return
+        if (name.isBlank()) return
         viewModelScope.launch {
             val prod = MerchantProductEntity(UUID.randomUUID().toString(), name, barcode, buyPrice, sellPrice, stock, category)
             dao.upsertMerchantProduct(prod)
-            if (webSearch.isOnline()) {
+            if (currentUserId != null && webSearch.isOnline()) {
                 syncRepo.syncMerchantProduct(prod).onSuccess { dao.upsertMerchantProduct(prod.copy(syncedToCloud = true)) }
             }
         }
     }
 
     fun deleteMerchantProduct(id: String) {
-        if (currentUserId == null) return
         viewModelScope.launch { dao.deleteMerchantProduct(id) }
     }
 
     fun recordMerchantSale(product: MerchantProductEntity, qty: Int, customerName: String, onCredit: Boolean) {
-        if (currentUserId == null) return
         viewModelScope.launch {
             val safeQty = qty.coerceIn(1, product.stockQuantity.coerceAtLeast(1))
             val total = product.sellPrice * safeQty
@@ -704,27 +690,26 @@ class ToolsWorkspaceViewModel(
                     note = "فاتورة $invoiceNo"
                 )
                 dao.upsertMerchantDebt(debt)
-                if (webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
+                if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
             }
-            if (webSearch.isOnline()) syncRepo.syncMerchantSale(sale)
+            if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantSale(sale)
         }
     }
 
     fun addMerchantDebt(partyName: String, partyType: String, amount: Double, phone: String, note: String) {
-        if (currentUserId == null || partyName.isBlank()) return
+        if (partyName.isBlank()) return
         viewModelScope.launch {
             val debt = MerchantDebtEntity(UUID.randomUUID().toString(), partyName, partyType, amount, phone, note)
             dao.upsertMerchantDebt(debt)
-            if (webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
+            if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantDebt(debt)
         }
     }
 
     fun toggleDebtSettled(debt: MerchantDebtEntity) {
-        if (currentUserId == null) return
         viewModelScope.launch {
             val updated = debt.copy(settled = !debt.settled, updatedAt = System.currentTimeMillis())
             dao.upsertMerchantDebt(updated)
-            if (webSearch.isOnline()) syncRepo.syncMerchantDebt(updated)
+            if (currentUserId != null && webSearch.isOnline()) syncRepo.syncMerchantDebt(updated)
         }
     }
 

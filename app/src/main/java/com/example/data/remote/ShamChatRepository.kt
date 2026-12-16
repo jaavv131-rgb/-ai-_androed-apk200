@@ -383,7 +383,7 @@ class ShamChatRepository(
 
     suspend fun sendChatMessage(
         chatId: String,
-        messageType: String, // text | image | video_preview | file
+        messageType: String, // text | image | video_preview | file | location
         text: String,
         mediaData: String? = null,
         mediaName: String? = null,
@@ -426,6 +426,7 @@ class ShamChatRepository(
                 messageType == "image" -> "صورة: ${text.take(80)}".trim()
                 messageType == "video_preview" -> "فيديو: ${mediaName ?: text}".take(120)
                 messageType == "file" -> "ملف: ${mediaName ?: text}".take(120)
+                messageType == "location" -> "موقع: ${text.lineSequence().firstOrNull() ?: "موقع محدد"}".take(120)
                 else -> text.trim().take(120)
             }
             chatRef.update(

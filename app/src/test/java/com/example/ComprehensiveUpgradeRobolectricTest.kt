@@ -5,11 +5,13 @@ import android.net.ConnectivityManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.SyncedContactEntity
 import com.example.data.remote.ShamChatRepository
@@ -256,7 +258,7 @@ class ComprehensiveUpgradeRobolectricTest {
     }
 
     @Test
-    fun `AgentsHubScreen hides Maps and Admin and Verification agents while exposing Sham Chat and Support`() {
+    fun `AgentsHubScreen exposes Maps to all and hides Admin for non-admins and Verification permanently`() {
         val container = ShamContainer(context)
         val mainVm = MainAppViewModel(container, currentUserId = null)
         var navigatedRoute: String? = null
@@ -265,6 +267,7 @@ class ComprehensiveUpgradeRobolectricTest {
             ShamAITheme {
                 AgentsHubScreen(
                     viewModel = mainVm,
+                    isAdmin = false,
                     onNavigate = { navigatedRoute = it },
                     onBack = {}
                 )
@@ -272,10 +275,35 @@ class ComprehensiveUpgradeRobolectricTest {
         }
 
         composeRule.onNodeWithTag("agents_grid").assertIsDisplayed()
-        composeRule.onNodeWithTag("agent_maps").assertDoesNotExist()
         composeRule.onNodeWithTag("agent_admin").assertDoesNotExist()
         composeRule.onNodeWithTag("agent_verification").assertDoesNotExist()
-        composeRule.onNodeWithTag("agent_sham_chat").performScrollTo().performClick()
+        composeRule.onNodeWithTag("agents_grid").performScrollToNode(hasTestTag("agent_maps"))
+        composeRule.onNodeWithTag("agent_maps").performClick()
+        assertEquals("maps", navigatedRoute)
+        composeRule.onNodeWithTag("agents_grid").performScrollToNode(hasTestTag("agent_sham_chat"))
+        composeRule.onNodeWithTag("agent_sham_chat").performClick()
         assertEquals("sham_chat", navigatedRoute)
+    }
+
+    @Test
+    fun `AgentsHubScreen reveals Admin Panel card only when isAdmin is true`() {
+        val container = ShamContainer(context)
+        val mainVm = MainAppViewModel(container, currentUserId = "admin_uid")
+        var navigatedRoute: String? = null
+
+        composeRule.setContent {
+            ShamAITheme {
+                AgentsHubScreen(
+                    viewModel = mainVm,
+                    isAdmin = true,
+                    onNavigate = { navigatedRoute = it },
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("agents_grid").performScrollToNode(hasTestTag("agent_admin"))
+        composeRule.onNodeWithTag("agent_admin").performClick()
+        assertEquals("admin_panel", navigatedRoute)
     }
 }

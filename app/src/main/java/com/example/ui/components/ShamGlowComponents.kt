@@ -96,9 +96,8 @@ fun SyrianIndependenceFlag(
 
 /**
  * Unified Sham AI Icon System:
- * - Sleek horizontal rounded rectangle frame (width slightly wider than height)
- * - Smooth, consistent rounded corners
- * - Icon strictly centered inside the rectangle
+ * - Rounded square frame (equal width & height with smooth rounded corners)
+ * - Outlined icon strictly centered inside the rounded square
  * - Dark obsidian/elevated black surface with subtle emerald glow & luminous green border
  */
 @Composable
@@ -111,14 +110,14 @@ fun ShamGlowIconBox(
     selected: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
-    val rectWidth = boxSize * 1.24f
-    val rectHeight = boxSize * 0.86f
-    val cornerRadius = (rectHeight * 0.34f).coerceIn(8.dp, 13.dp)
+    val boxHeight = boxSize
+    val boxWidth = boxSize * 1.32f
+    val cornerRadius = (boxHeight * 0.30f).coerceIn(8.dp, 14.dp)
     val shape = RoundedCornerShape(cornerRadius)
     val borderColor = if (selected) {
         ShamEmeraldBright.copy(alpha = 0.92f)
     } else {
-        ShamEmerald.copy(alpha = 0.56f)
+        ShamEmerald.copy(alpha = 0.58f)
     }
     val containerColor = if (selected) {
         ShamEmerald.copy(alpha = 0.16f)
@@ -137,19 +136,19 @@ fun ShamGlowIconBox(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .testTag("sham_glow_icon_frame")
-                .size(width = rectWidth, height = rectHeight)
+                .size(width = boxWidth, height = boxHeight)
                 .drawBehind {
-                    drawOval(
+                    drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                if (selected) ShamEmerald.copy(alpha = 0.28f) else ShamEmeraldGlow,
+                                if (selected) ShamEmerald.copy(alpha = 0.30f) else ShamEmeraldGlow,
                                 Color.Transparent
                             ),
                             center = center,
-                            radius = size.maxDimension * 0.76f
+                            radius = size.maxDimension * 0.72f
                         ),
-                        topLeft = Offset(-size.width * 0.12f, -size.height * 0.14f),
-                        size = Size(size.width * 1.24f, size.height * 1.28f)
+                        radius = size.maxDimension * 0.72f,
+                        center = center
                     )
                 }
                 .clip(shape)
@@ -161,13 +160,13 @@ fun ShamGlowIconBox(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(rectHeight * 0.58f)
+                modifier = Modifier.size(boxHeight * 0.56f)
             )
         }
         Spacer(Modifier.height(2.dp))
         Box(
             modifier = Modifier
-                .width(rectWidth * 0.56f)
+                .width(boxWidth * 0.52f)
                 .height(2.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(

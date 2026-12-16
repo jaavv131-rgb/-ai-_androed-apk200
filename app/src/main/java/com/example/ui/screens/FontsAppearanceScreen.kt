@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,8 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -33,8 +37,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,8 +50,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.theme.ArabicFontOption
+import com.example.ui.theme.CustomFontStore
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
+import com.example.ui.theme.ShamError
 import com.example.ui.theme.ShamObsidian
 import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
@@ -57,8 +67,26 @@ fun FontsAppearanceScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val typo = settings.typography
+    var importedFonts by remember { mutableStateOf(CustomFontStore.listFonts(context)) }
+    var importStatus by remember { mutableStateOf<String?>(null) }
+
+    val fontPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            CustomFontStore.importFontUri(context, uri)
+                .onSuccess { added ->
+                    importedFonts = CustomFontStore.listFonts(context)
+                    importStatus = "تم استيراد «${added.displayName}» — متاح الآن في نصوص استوديو الفيديو."
+                }
+                .onFailure { err ->
+                    importStatus = err.localizedMessage ?: "تعذر استيراد ملف الخط."
+                }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -147,6 +175,66 @@ fun FontsAppearanceScreen(
                     Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("استعادة الخط الافتراضي")
+                }
+            }
+        }
+
+        ShamGlassCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.UploadFile, contentDescription = null, tint = ShamEmerald)
+                    Text("استيراد خطوط مخصّصة (TTF / OTF)", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
+                }
+                Text(
+                    "استورد ملفات خطوط عربية أو أجنبية من جهازك لتتوفر فوراً داخل محرر نصوص وعناوين استوديو الفيديو بدون إنترنت.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamSilverMuted
+                )
+                OutlinedButton(
+                    onClick = {
+                        fontPicker.launch(
+                            arrayOf(
+                                "font/*",
+                                "application/x-font-ttf",
+                                "application/vnd.ms-opentype",
+                                "application/octet-stream",
+                                "*/*"
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("import_custom_font_btn")
+                ) {
+                    Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("اختيار ملف خط (.ttf / .otf)")
+                }
+                importStatus?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
+                }
+                if (importedFonts.isEmpty()) {
+                    Text("لا توجد خطوط مستوردة بعد.", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                } else {
+                    importedFonts.forEach { customFont ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(customFont.displayName, style = MaterialTheme.typography.bodyMedium, color = ShamSilverBright)
+                                Text("متاح في نصوص استوديو الفيديو", style = MaterialTheme.typography.labelSmall, color = ShamBlue)
+                            }
+                            IconButton(
+                                onClick = {
+                                    CustomFontStore.deleteFont(context, customFont.id)
+                                    importedFonts = CustomFontStore.listFonts(context)
+                                    importStatus = "تم حذف «${customFont.displayName}»."
+                                }
+                            ) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف الخط", tint = ShamError)
+                            }
+                        }
+                    }
                 }
             }
         }

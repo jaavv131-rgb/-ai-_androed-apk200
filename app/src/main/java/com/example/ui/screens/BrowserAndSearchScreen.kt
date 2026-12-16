@@ -311,6 +311,26 @@ fun BrowserAndSearchScreen(
                                         )
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                                        val badgeColor = when (res.credibilityTier) {
+                                            com.example.data.remote.SourceCredibilityTier.OFFICIAL_GOV_EDU,
+                                            com.example.data.remote.SourceCredibilityTier.TECH_DOCS -> ShamEmerald
+                                            com.example.data.remote.SourceCredibilityTier.ENCYCLOPEDIA,
+                                            com.example.data.remote.SourceCredibilityTier.NEWS_MEDIA -> ShamBlue
+                                            com.example.data.remote.SourceCredibilityTier.PUBLIC_SOCIAL -> MaterialTheme.colorScheme.error
+                                            else -> ShamSilverMuted
+                                        }
+                                        val metaLine = buildString {
+                                            append(res.credibilityTier.arabicBadge)
+                                            if (res.domain.isNotBlank()) append(" • ${res.domain}")
+                                            if (!res.publishedDate.isNullOrBlank()) append(" • ${res.publishedDate}")
+                                        }
+                                        Text(
+                                            text = metaLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = badgeColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text(res.title, style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
                                         Text(res.url, style = MaterialTheme.typography.bodySmall, color = ShamBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(res.snippet, style = MaterialTheme.typography.bodyMedium, color = ShamSilverBright)

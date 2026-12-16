@@ -289,6 +289,34 @@ class ShamNotificationSyncWorker(
                 )
             }
 
+            // 3. Check report status updates
+            val reports = db.collection("reports")
+                .whereEqualTo("reporterId", uid)
+                .get()
+                .await()
+            reports.documents.firstOrNull { doc ->
+                val updated = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                val status = doc.getString("status")
+                updated > lastCheckMs && status != null && status != "pending"
+            }?.let { rep ->
+                val tracking = rep.getString("trackingCode") ?: rep.id
+                val statusAr = when (rep.getString("status")) {
+                    "in_review" -> "قيد المراجعة"
+                    "resolved" -> "تمت المعالجة"
+                    "dismissed" -> "مغلق/مرفوض"
+                    else -> "تم التحديث"
+                }
+                val note = rep.getString("adminNote")?.takeIf { it.isNotBlank() }
+                ShamNotificationHelper.showNotification(
+                    context = applicationContext,
+                    channelId = ShamNotificationHelper.CHANNEL_SUPPORT,
+                    notificationId = ("rep_" + rep.id).hashCode(),
+                    title = "تحديث البلاغ $tracking: $statusAr",
+                    body = note ?: "تم تحديث حالة بلاغك من قبل الإدارة.",
+                    targetRoute = "reports"
+                )
+            }
+
             prefs.edit().putLong("last_sync_ms_$uid", nowMs).apply()
             Result.success()
         } catch (e: CancellationException) {

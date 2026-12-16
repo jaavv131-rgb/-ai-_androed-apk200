@@ -129,7 +129,7 @@ fun AuthPortalScreen(
                     )
                 }
                 Text(
-                    "سجّل الدخول بحساب Google لفتح جميع المزايا المتقدمة: استوديو البرمجة، الرؤية والوسائط، الملفات، البحث المتصل بالإنترنت، Sham Chat، والمزامنة السحابية.",
+                    "جميع أدوات الذكاء الاصطناعي والمحررين تعمل بالكامل دون الحاجة لتسجيل الدخول. يمكنك اختيارياً ربط حساب Google للمزامنة السحابية بين الأجهزة والدردشة الجماعية (Sham Chat).",
                     style = MaterialTheme.typography.bodySmall,
                     color = ShamSilverMuted
                 )
@@ -162,7 +162,7 @@ fun AuthPortalScreen(
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("auth_continue_guest_btn")
                 ) {
-                    Text("المتابعة كزائر (المحادثة النصية المجانية)")
+                    Text("المتابعة بدون تسجيل دخول")
                 }
             }
         }

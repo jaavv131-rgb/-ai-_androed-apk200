@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Done
@@ -44,6 +48,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
@@ -77,15 +83,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.remote.ChatDirectoryProfileDto
 import com.example.data.remote.ShamChatMessageDto
 import com.example.data.remote.ShamChatThreadDto
+import com.example.data.remote.ShamMapsRepository
 import com.example.data.remote.ShamStatusDto
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.example.ui.components.AccountStatusCard
 import com.example.ui.components.ContactsAndSearchTabContent
 import com.example.ui.components.ShamGlassCard
@@ -114,6 +126,8 @@ fun ShamChatScreen(
     viewModel: ShamCommunityViewModel,
     onOpenSupport: () -> Unit,
     onOpenReport: (targetType: String, targetId: String) -> Unit,
+    onOpenLocationInMaps: (lat: Double, lng: Double, label: String) -> Unit = { _, _, _ -> },
+    onOpenMapsPicker: () -> Unit = {},
     onAuthSuccess: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -141,6 +155,9 @@ fun ShamChatScreen(
     val sharedStatuses by viewModel.sharedStatuses.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val myBanRecord by viewModel.myBanRecord.collectAsStateWithLifecycle()
+    val activeAnnouncements by viewModel.activeAnnouncements.collectAsStateWithLifecycle()
+    val pendingSharedLocation by viewModel.pendingSharedLocation.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = المحادثات, 1 = الحالة, 2 = جهات الاتصال
     var showNewDirectDialog by remember { mutableStateOf(false) }
@@ -195,10 +212,15 @@ fun ShamChatScreen(
             pendingMedia = pendingMedia,
             isBlocked = activeChat.chatType == "direct" &&
                 blocks.any { b -> b.blockedUid in activeChat.participantIds },
+            isAccountBanned = myBanRecord != null,
+            banReason = myBanRecord?.reason,
             statusBanner = statusBanner,
             onClearBanner = viewModel::clearBanner,
             onBack = viewModel::closeActiveChat,
             onSend = viewModel::sendMessage,
+            onSendLocation = { lat, lng, label -> viewModel.sendLocationMessage(lat, lng, label) },
+            onOpenLocationInMaps = onOpenLocationInMaps,
+            onOpenMapsPicker = onOpenMapsPicker,
             onEdit = viewModel::editMessage,
             onDeleteForEveryone = viewModel::deleteMessageForEveryone,
             onReact = viewModel::toggleReaction,
@@ -241,6 +263,42 @@ fun ShamChatScreen(
             }
             IconButton(onClick = onOpenSupport, modifier = Modifier.testTag("chat_support_btn")) {
                 ShamUnifiedIcon(Icons.Outlined.Flag, "الدعم والبلاغات", iconSize = 20.dp)
+            }
+        }
+
+        myBanRecord?.let { ban ->
+            ShamGlassCard(modifier = Modifier.padding(vertical = 6.dp).testTag("sham_chat_banned_banner")) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("حسابك مقيّد حالياً في Sham Chat", style = MaterialTheme.typography.titleSmall, color = ShamWarning)
+                    Text("السبب: ${ban.reason}", style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
+                }
+            }
+        }
+
+        activeAnnouncements.firstOrNull()?.let { ann ->
+            ShamGlassCard(modifier = Modifier.padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Campaign, contentDescription = null, tint = ShamEmerald, modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(ann.title, style = MaterialTheme.typography.labelLarge, color = ShamEmerald)
+                        Text(ann.body, style = MaterialTheme.typography.bodySmall, color = ShamSilverBright, maxLines = 2)
+                    }
+                }
+            }
+        }
+
+        pendingSharedLocation?.let { staged ->
+            ShamGlassCard(modifier = Modifier.padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = ShamBlue)
+                    Column(Modifier.weight(1f)) {
+                        Text("موقع جاهز للإرسال: ${staged.label}", style = MaterialTheme.typography.labelLarge, color = ShamBlue)
+                        Text("اضغط على أي محادثة بالأسفل لإرساله إليها.", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                    }
+                    IconButton(onClick = viewModel::clearStagedLocation) {
+                        Icon(Icons.Outlined.Close, contentDescription = "إلغاء", tint = ShamSilverMuted)
+                    }
+                }
             }
         }
 
@@ -348,7 +406,18 @@ fun ShamChatScreen(
                             val title = chatDisplayTitle(chat, uid)
                             val isPinned = uid in chat.pinnedBy
                             ShamGlassCard(
-                                onClick = { viewModel.openChat(chat.id) },
+                                onClick = {
+                                    val staged = pendingSharedLocation
+                                    viewModel.openChat(chat.id)
+                                    if (staged != null) {
+                                        viewModel.sendLocationMessage(
+                                            staged.latitude,
+                                            staged.longitude,
+                                            staged.label,
+                                            targetChatId = chat.id
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.testTag("sham_chat_item_${chat.id}")
                             ) {
                                 Row(
@@ -436,7 +505,9 @@ fun ShamChatScreen(
                     onDisableContactsSyncAndDelete = viewModel::disableContactsSyncAndDelete,
                     onSavePhone = viewModel::saveMyPhone,
                     onDeletePhone = viewModel::deleteMyPhone,
-                    onPermissionDeniedBanner = viewModel::showBanner
+                    onPermissionDeniedBanner = viewModel::showBanner,
+                    onReportPeer = { peer -> onOpenReport("user", peer.userId) },
+                    onReportSavedContact = { contact -> onOpenReport("user", contact.contactUid) }
                 )
             }
         }
@@ -611,6 +682,7 @@ fun ShamChatScreen(
     }
 }
 
+@SuppressLint("MissingPermission")
 @Composable
 private fun ShamChatThreadView(
     uid: String,
@@ -620,10 +692,15 @@ private fun ShamChatThreadView(
     allChats: List<ShamChatThreadDto>,
     pendingMedia: com.example.viewmodel.PendingChatMedia?,
     isBlocked: Boolean,
+    isAccountBanned: Boolean,
+    banReason: String?,
     statusBanner: String?,
     onClearBanner: () -> Unit,
     onBack: () -> Unit,
     onSend: (String, ShamChatMessageDto?) -> Unit,
+    onSendLocation: (Double, Double, String) -> Unit,
+    onOpenLocationInMaps: (Double, Double, String) -> Unit,
+    onOpenMapsPicker: () -> Unit,
     onEdit: (String, String) -> Unit,
     onDeleteForEveryone: (String) -> Unit,
     onReact: (ShamChatMessageDto, String) -> Unit,
@@ -638,6 +715,7 @@ private fun ShamChatThreadView(
     onReportTarget: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -646,6 +724,35 @@ private fun ShamChatThreadView(
     var selectedMessageForMenu by remember { mutableStateOf<ShamChatMessageDto?>(null) }
     var forwardMessage by remember { mutableStateOf<ShamChatMessageDto?>(null) }
     var confirmBlockPeer by remember { mutableStateOf(false) }
+    var showLocationChooser by remember { mutableStateOf(false) }
+
+    val dispatchCurrentGpsLocation: () -> Unit = {
+        runCatching {
+            val client = LocationServices.getFusedLocationProviderClient(context)
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        onSendLocation(loc.latitude, loc.longitude, "موقعي الحالي")
+                    } else {
+                        client.lastLocation.addOnSuccessListener { last ->
+                            if (last != null) {
+                                onSendLocation(last.latitude, last.longitude, "موقعي الحالي")
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            dispatchCurrentGpsLocation()
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPrepareImage(uri, "صورة مرفقة")
@@ -780,11 +887,48 @@ private fun ShamChatThreadView(
                                     )
                                 }
                             }
-                            Text(
-                                msg.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (msg.deletedForEveryone) ShamSilverMuted else ShamSilverBright
-                            )
+                            val locCoords = if (msg.messageType == "location" && !msg.deletedForEveryone) {
+                                ShamMapsRepository.parseLocationCoordinates(msg.mediaName ?: msg.text)
+                            } else null
+                            if (locCoords != null) {
+                                Surface(
+                                    color = ShamObsidian.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("sham_chat_location_bubble_${msg.id}")
+                                        .clickable {
+                                            val label = msg.text.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() } ?: "موقع مشترك"
+                                            onOpenLocationInMaps(locCoords.first, locCoords.second, label)
+                                        }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Map, contentDescription = "موقع على الخريطة", tint = ShamEmerald)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                msg.text.lineSequence().firstOrNull() ?: "موقع مشترك",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = ShamEmerald
+                                            )
+                                            Text(
+                                                "%.5f, %.5f — اضغط للعرض في خرائط شام".format(locCoords.first, locCoords.second),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ShamBlue
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    msg.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (msg.deletedForEveryone) ShamSilverMuted else ShamSilverBright
+                                )
+                            }
                             if (msg.reactions.isNotEmpty()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     msg.reactions.values.groupingBy { it }.eachCount().forEach { (code, count) ->
@@ -826,6 +970,17 @@ private fun ShamChatThreadView(
                     }
                 }
             }
+        }
+
+        if (isAccountBanned) {
+            ShamGlassCard {
+                Text(
+                    "تم تقييد إرسال الرسائل لهذا الحساب${banReason?.let { ": $it" } ?: "."}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamWarning
+                )
+            }
+            return
         }
 
         if (isBlocked) {
@@ -882,21 +1037,27 @@ private fun ShamChatThreadView(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = {
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }) {
-                ShamUnifiedIcon(Icons.Outlined.Image, "إرفاق صورة", iconSize = 18.dp)
+                ShamUnifiedIcon(Icons.Outlined.Image, "إرفاق صورة", boxSize = 28.dp)
             }
             IconButton(onClick = {
                 videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
             }) {
-                ShamUnifiedIcon(Icons.Outlined.VideoLibrary, "إرفاق فيديو", iconSize = 18.dp)
+                ShamUnifiedIcon(Icons.Outlined.VideoLibrary, "إرفاق فيديو", boxSize = 28.dp)
             }
             IconButton(onClick = {
                 filePicker.launch(arrayOf("*/*"))
             }) {
-                ShamUnifiedIcon(Icons.Outlined.AttachFile, "إرفاق ملف", iconSize = 18.dp)
+                ShamUnifiedIcon(Icons.Outlined.AttachFile, "إرفاق ملف", boxSize = 28.dp)
+            }
+            IconButton(
+                onClick = { showLocationChooser = true },
+                modifier = Modifier.testTag("sham_chat_location_btn")
+            ) {
+                ShamUnifiedIcon(Icons.Outlined.LocationOn, "مشاركة موقع", boxSize = 28.dp)
             }
             OutlinedTextField(
                 value = input,
@@ -982,12 +1143,26 @@ private fun ShamChatThreadView(
                         }
                     }
                     TextButton(onClick = {
-                        onReportTarget("message", "${chat.id}/${msg.id}")
+                        val isMedia = msg.messageType in listOf("image", "video_preview", "file")
+                        onReportTarget(if (isMedia) "media" else "message", "${chat.id}/${msg.id}")
                         selectedMessageForMenu = null
                     }) {
                         Icon(Icons.Outlined.Flag, contentDescription = null, tint = ShamWarning)
                         Spacer(Modifier.width(6.dp))
-                        Text("إبلاغ عن الرسالة", color = ShamWarning)
+                        Text(
+                            if (msg.messageType in listOf("image", "video_preview", "file")) "إبلاغ عن الوسائط/الملف" else "إبلاغ عن الرسالة",
+                            color = ShamWarning
+                        )
+                    }
+                    if (peerUid != null) {
+                        TextButton(onClick = {
+                            onReportTarget("user", peerUid)
+                            selectedMessageForMenu = null
+                        }) {
+                            Icon(Icons.Outlined.Flag, contentDescription = null, tint = ShamWarning)
+                            Spacer(Modifier.width(6.dp))
+                            Text("إبلاغ عن المستخدم", color = ShamWarning)
+                        }
                     }
                 }
             },
@@ -1038,6 +1213,60 @@ private fun ShamChatThreadView(
             },
             dismissButton = {
                 TextButton(onClick = { confirmBlockPeer = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showLocationChooser) {
+        AlertDialog(
+            onDismissRequest = { showLocationChooser = false },
+            title = { Text("مشاركة موقع في المحادثة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            showLocationChooser = false
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED ||
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                dispatchCurrentGpsLocation()
+                            } else {
+                                locationPermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                        modifier = Modifier.fillMaxWidth().testTag("sham_chat_send_gps_btn")
+                    ) {
+                        Icon(Icons.Outlined.LocationOn, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("إرسال موقعي الحالي (GPS)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showLocationChooser = false
+                            onOpenMapsPicker()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("sham_chat_open_maps_picker_btn")
+                    ) {
+                        Icon(Icons.Outlined.Map, contentDescription = null, tint = ShamBlue)
+                        Spacer(Modifier.width(6.dp))
+                        Text("اختيار مكان من خرائط شام", color = ShamBlue)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLocationChooser = false }) { Text("إلغاء") }
             }
         )
     }

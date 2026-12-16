@@ -59,8 +59,23 @@ class StudioAiOrchestrator(
         attachedDocText: String?,
         externalConnection: ExternalAiConnection?
     ): Result<StudioAiEditPlan> {
-        if (!webSearchService.isOnline()) {
-            return Result.failure(IllegalStateException("يتطلب المساعد البرمجي اتصالاً نشطاً بالإنترنت."))
+        val isLoopbackExternal = externalConnection?.baseUrl?.let { url ->
+            val lower = url.lowercase()
+            lower.startsWith("http://127.0.0.1") || lower.startsWith("http://localhost")
+        } == true
+
+        if (!webSearchService.isOnline() && !isLoopbackExternal) {
+            val diagnostics = CodeDiagnosticsAndDiff.analyzeProject(project.files)
+            val reply = CodeDiagnosticsAndDiff.formatOfflineDiagnosticSummary(project.name, diagnostics)
+            return Result.success(
+                StudioAiEditPlan(
+                    assistantReply = reply,
+                    summary = "فحص محلي بدون إنترنت",
+                    requiresApprovalByModel = false,
+                    approvalReason = "",
+                    operations = emptyList()
+                )
+            )
         }
 
         val systemInstruction = buildCodingSystemInstruction(project)
@@ -69,11 +84,18 @@ class StudioAiOrchestrator(
         if (externalConnection != null) {
             if (!externalConnection.consentToSendProjectFiles) {
                 return Result.failure(
-                    IllegalStateException("يلزم منح الموافقة الصريحة قبل إرسال ملفات المشروع إلى المساعد الخارجي (${externalConnection.displayName}).")
+                    IllegalStateException("يلزم منح الموافقة الصريحة قبل إرسال ملفات المشروع إلى المساعد (${externalConnection.displayName}).")
                 )
             }
-            val rawKey = secretVault.decryptSecret(externalConnection.encryptedApiKey)
-                .getOrElse { return Result.failure(IllegalStateException("تعذر فك تشفير مفتاح API للمزود الخارجي. أعد إدخال المفتاح.")) }
+            val rawKey = if (externalConnection.encryptedApiKey.isBlank() && isLoopbackExternal) {
+                ""
+            } else {
+                secretVault.decryptSecret(externalConnection.encryptedApiKey)
+                    .getOrElse {
+                        if (isLoopbackExternal) ""
+                        else return Result.failure(IllegalStateException("تعذر فك تشفير مفتاح API للمزود. أعد إدخال المفتاح."))
+                    }
+            }
             return externalAiClient.generateCodingEdit(
                 providerType = externalConnection.providerType,
                 baseUrl = externalConnection.baseUrl,

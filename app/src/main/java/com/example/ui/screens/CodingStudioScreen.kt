@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.coding.StudioChatTurn
+import com.example.coding.StudioFileOpAction
 import com.example.coding.StudioPendingApproval
 import com.example.coding.StudioProject
 import com.example.coding.StudioTab
@@ -79,6 +81,7 @@ import com.example.ui.components.ApkCloudBuildDialog
 import com.example.ui.components.ExternalAiManagerDialog
 import com.example.ui.components.ExternalConsentDialog
 import com.example.ui.components.ShamGlassCard
+import com.example.ui.components.StudioDiffViewerDialog
 import com.example.ui.components.StudioFilesAndSnapshotsPane
 import com.example.ui.components.StudioLivePreviewPane
 import com.example.ui.components.StudioProjectsManagerDialog
@@ -131,6 +134,9 @@ fun CodingStudioScreen(
     val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::attachDocumentUri)
     }
+    val zipImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::importProjectZip)
+    }
 
     Column(
         modifier = modifier
@@ -178,6 +184,12 @@ fun CodingStudioScreen(
                     IconButton(onClick = { showApkDialog = true }, modifier = Modifier.testTag("studio_apk_build_button")) {
                         Icon(Icons.Outlined.Android, contentDescription = "إنشاء APK", tint = ShamEmerald)
                     }
+                    IconButton(
+                        onClick = { zipImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        modifier = Modifier.testTag("studio_header_import_zip_button")
+                    ) {
+                        Icon(Icons.Outlined.UploadFile, contentDescription = "استيراد مشروع ZIP", tint = ShamEmerald)
+                    }
                     IconButton(onClick = viewModel::exportActiveProjectZip, modifier = Modifier.testTag("studio_export_zip_button")) {
                         Icon(Icons.Outlined.FolderZip, contentDescription = "تصدير ZIP", tint = ShamSilverBright)
                     }
@@ -215,7 +227,7 @@ fun CodingStudioScreen(
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("ربط مساعد خارجي", fontSize = 12.sp)
+                        Text("نموذج محلي / مستقل", fontSize = 12.sp)
                     }
                 }
 
@@ -301,7 +313,8 @@ fun CodingStudioScreen(
                         onAddNewFile = viewModel::addNewFile,
                         onDeleteFile = viewModel::deleteFileConfirmed,
                         onRestoreRevision = viewModel::restoreRevision,
-                        onExportZip = viewModel::exportActiveProjectZip
+                        onExportZip = viewModel::exportActiveProjectZip,
+                        onImportZip = { zipImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
                     )
                 }
             }
@@ -317,6 +330,7 @@ fun CodingStudioScreen(
             onRenameProject = viewModel::renameActiveProject,
             onDuplicateProject = viewModel::duplicateProject,
             onDeleteProject = viewModel::deleteProject,
+            onCreateFromTemplate = viewModel::createProjectFromTemplate,
             onDismiss = { showProjectsDialog = false }
         )
     }
@@ -375,6 +389,7 @@ private fun StudioChatPane(
     onClearAttachments: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
+    var showPendingDiff by remember { mutableStateOf(false) }
     val quickPrompts = remember(project.type) {
         listOf(
             "أضف صفحة أو ميزة جديدة احترافية",
@@ -423,6 +438,12 @@ private fun StudioChatPane(
                             Text(pendingApproval.reason, style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
                             pendingApproval.operations.forEach { op ->
                                 Text("• ${op.action.name}: ${op.path}", style = MaterialTheme.typography.bodySmall, color = ShamBlue)
+                            }
+                            OutlinedButton(
+                                onClick = { showPendingDiff = true },
+                                modifier = Modifier.fillMaxWidth().testTag("studio_pending_diff_btn")
+                            ) {
+                                Text("مقارنة الفروقات قبل الاعتماد")
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(
@@ -519,6 +540,24 @@ private fun StudioChatPane(
                 }
             }
         }
+    }
+
+    if (showPendingDiff && pendingApproval != null) {
+        val beforeMap = remember(project.files) { project.files.associate { it.path to it.content } }
+        val afterMap = remember(beforeMap, pendingApproval) {
+            beforeMap.toMutableMap().apply {
+                pendingApproval.operations.forEach { op ->
+                    if (op.action == StudioFileOpAction.DELETE) remove(op.path)
+                    else put(op.path, op.content)
+                }
+            }
+        }
+        StudioDiffViewerDialog(
+            title = "معاينة التعديلات المقترحة",
+            beforeFiles = beforeMap,
+            afterFiles = afterMap,
+            onDismiss = { showPendingDiff = false }
+        )
     }
 }
 

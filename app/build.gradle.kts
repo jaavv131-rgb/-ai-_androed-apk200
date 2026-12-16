@@ -20,6 +20,9 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Google Maps SDK & API key removed — Maps uses 100% open-source OpenStreetMap/Nominatim/Overpass/OSRM:
+    // manifestPlaceholders["MAPS_API_KEY"] = "YOUR_MAPS_API_KEY"
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -64,7 +67,25 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        val repoUrl = providers.systemProperty("robolectric.dependency.repo.url").orNull
+        if (!repoUrl.isNullOrBlank()) {
+          testTask.systemProperty("robolectric.dependency.repo.url", repoUrl)
+        }
+        val repoId = providers.systemProperty("robolectric.dependency.repo.id").orNull
+        if (!repoId.isNullOrBlank()) {
+          testTask.systemProperty("robolectric.dependency.repo.id", repoId)
+        }
+        val offline = providers.systemProperty("robolectric.offline").orNull
+        if (!offline.isNullOrBlank()) {
+          testTask.systemProperty("robolectric.offline", offline)
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -125,8 +146,13 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.retrofit)
+  implementation(libs.play.services.location)
+  // Unused Google Maps SDK dependencies commented out (Maps uses pure-Compose OSM slippy tiles):
+  // implementation(libs.play.services.maps)
+  // implementation(libs.maps.compose)
   implementation(libs.zxing.core)
   implementation(libs.androidx.browser)
+  testImplementation(platform(libs.androidx.compose.bom))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

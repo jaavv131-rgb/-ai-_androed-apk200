@@ -53,6 +53,16 @@ class ShamMapsAndChatIntegrationTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
+        if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
+            com.google.firebase.FirebaseApp.initializeApp(context) ?: com.google.firebase.FirebaseApp.initializeApp(
+                context,
+                com.google.firebase.FirebaseOptions.Builder()
+                    .setApplicationId("1:000000000000:android:0000000000000000")
+                    .setApiKey("test-api-key")
+                    .setProjectId("test-project")
+                    .build()
+            )
+        }
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val shadowCm = shadowOf(cm)
         cm.activeNetwork?.let { net ->
@@ -306,5 +316,134 @@ class ShamMapsAndChatIntegrationTest {
 
         assertEquals("except", publishedMode)
         assertEquals(listOf("u2"), publishedExcluded)
+    }
+
+    @Test
+    fun `ShamMapsRepository parses coordinates nominatim search osrm directions and polylines accurately`() {
+        val parsed = com.example.data.remote.ShamMapsRepository.parseLocationCoordinates("33.513807, 36.276528")
+        assertTrue(parsed != null)
+        assertEquals(33.513807, parsed!!.first, 0.0001)
+        assertEquals(36.276528, parsed.second, 0.0001)
+        assertEquals(null, com.example.data.remote.ShamMapsRepository.parseLocationCoordinates("invalid"))
+
+        val distMeters = com.example.data.remote.ShamMapsRepository.haversineMeters(33.5138, 36.2765, 36.2021, 37.1343)
+        assertTrue("Damascus to Aleppo distance should exceed 300km, got $distMeters", distMeters > 300_000.0)
+
+        val decoded = com.example.data.remote.ShamMapsRepository.decodePolyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+        assertEquals(3, decoded.size)
+        assertEquals(38.5, decoded[0].first, 0.01)
+        assertEquals(-120.2, decoded[0].second, 0.01)
+
+        val nominatimJson = """
+            [
+              {
+                "osm_id": 1001,
+                "lat": "33.5138",
+                "lon": "36.2765",
+                "name": "Umayyad Square",
+                "display_name": "ساحة الأمويين، دمشق، سوريا",
+                "class": "place",
+                "type": "square",
+                "namedetails": { "name:ar": "ساحة الأمويين" }
+              }
+            ]
+        """.trimIndent()
+        val places = com.example.data.remote.ShamMapsRepository.parseNominatimSearchJson(nominatimJson)
+        assertEquals(1, places.size)
+        assertEquals("ساحة الأمويين", places.first().label)
+
+        val osrmJson = """
+            {
+              "code": "Ok",
+              "routes": [
+                {
+                  "distance": 4200.0,
+                  "duration": 660.0,
+                  "geometry": "_p~iF~ps|U_ulLnnqC",
+                  "legs": [
+                    {
+                      "summary": "طريق الثورة",
+                      "steps": [
+                        {
+                          "name": "طريق الثورة",
+                          "distance": 500.0,
+                          "duration": 90.0,
+                          "maneuver": {
+                            "type": "depart",
+                            "modifier": "straight",
+                            "bearing_after": 90,
+                            "location": [36.2765, 33.5138]
+                          }
+                        },
+                        {
+                          "name": "ساحة الأمويين",
+                          "distance": 0.0,
+                          "duration": 0.0,
+                          "maneuver": {
+                            "type": "arrive",
+                            "location": [36.2850, 33.5138]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val routes = com.example.data.remote.ShamMapsRepository.parseOsrmRoutesJson(
+            osrmJson,
+            com.example.data.remote.ShamTravelMode.DRIVING
+        )
+        assertEquals(1, routes.size)
+        assertEquals("4.2 كم", routes.first().distanceText)
+        assertTrue(routes.first().steps.first().instruction.contains("طريق الثورة"))
+    }
+
+    @Test
+    fun `ShamMapsScreen displays open-source map with layers and theme controls`() {
+        val container = ShamContainer(context)
+        val mapsVm = com.example.viewmodel.ShamMapsViewModel(container)
+
+        composeRule.setContent {
+            ShamAITheme {
+                com.example.ui.screens.ShamMapsScreen(
+                    viewModel = mapsVm,
+                    canShareToShamChat = true,
+                    onShareLocationToShamChat = { _, _, _ -> },
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sham_maps_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("maps_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("maps_my_location_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("maps_layers_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("maps_layers_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("maps_theme_light").performClick()
+        composeRule.onNodeWithTag("maps_style_terrain").performClick()
+        composeRule.waitForIdle()
+        assertEquals(com.example.maps.MapThemeMode.LIGHT, mapsVm.themeMode.value)
+        assertEquals(com.example.maps.MapStyleOption.TERRAIN, mapsVm.mapStyle.value)
+    }
+
+    @Test
+    fun `AdminPanelScreen blocks unauthorized non-admin user behind zero-trust guard`() {
+        val container = ShamContainer(context)
+        val adminVm = com.example.viewmodel.AdminPanelViewModel(container, currentUserId = null)
+
+        composeRule.setContent {
+            ShamAITheme {
+                com.example.ui.screens.AdminPanelScreen(
+                    viewModel = adminVm,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("admin_panel_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_access_denied_card").assertIsDisplayed()
     }
 }

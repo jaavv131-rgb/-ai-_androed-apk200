@@ -115,19 +115,6 @@ fun ProfileScreen(
             onAuthSuccess = onAuthChanged
         )
 
-        if (currentUser == null) {
-            OutlinedButton(
-                onClick = { mainViewModel.deleteGuestSessionAndChats() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("profile_delete_guest_session_btn")
-            ) {
-                Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = ShamError)
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.guest_delete_session_cta), color = ShamError)
-            }
-        }
-
         ShamGlassCard(
             onClick = onOpenAccountInfo,
             modifier = Modifier.testTag("profile_open_account_info")

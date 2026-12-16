@@ -69,6 +69,7 @@ import com.example.coding.ExternalAiProviderType
 import com.example.coding.ExternalConnectionStatus
 import com.example.coding.StudioApkBuildConfig
 import com.example.coding.StudioProject
+import com.example.coding.StudioProjectTemplates
 import com.example.coding.StudioProjectType
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ShamBlue
@@ -91,6 +92,7 @@ fun StudioProjectsManagerDialog(
     onRenameProject: (String) -> Unit,
     onDuplicateProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onCreateFromTemplate: (templateId: String, name: String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
@@ -146,6 +148,23 @@ fun StudioProjectsManagerDialog(
                     modifier = Modifier.fillMaxWidth().testTag("studio_create_project_confirm")
                 ) {
                     Text("إنشاء وفتح المشروع")
+                }
+
+                Text("قوالب تفاعلية جاهزة (تشغيل فوري)", style = MaterialTheme.typography.labelLarge, color = ShamBlue)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioProjectTemplates.starterTemplates.forEach { tpl ->
+                        OutlinedButton(
+                            onClick = {
+                                onCreateFromTemplate(tpl.id, newName)
+                                newName = ""
+                                newDesc = ""
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("studio_template_${tpl.id}")
+                        ) {
+                            Text(tpl.titleAr, fontSize = 12.sp)
+                        }
+                    }
                 }
 
                 HorizontalDivider(color = ShamEmerald.copy(alpha = 0.2f))
@@ -258,16 +277,16 @@ fun ExternalAiManagerDialog(
     onDismiss: () -> Unit
 ) {
     var editingId by remember { mutableStateOf<String?>(null) }
-    var providerType by remember { mutableStateOf(ExternalAiProviderType.OPENAI) }
-    var displayName by remember { mutableStateOf(ExternalAiProviderType.OPENAI.arabicTitle) }
-    var baseUrl by remember { mutableStateOf(ExternalAiProviderType.OPENAI.defaultBaseUrl) }
+    var providerType by remember { mutableStateOf(ExternalAiProviderType.COMPATIBLE) }
+    var displayName by remember { mutableStateOf(ExternalAiProviderType.COMPATIBLE.arabicTitle) }
+    var baseUrl by remember { mutableStateOf(ExternalAiProviderType.COMPATIBLE.defaultBaseUrl) }
     var apiKey by remember { mutableStateOf("") }
-    var modelInput by remember { mutableStateOf(ExternalAiProviderType.OPENAI.defaultModel) }
+    var modelInput by remember { mutableStateOf(ExternalAiProviderType.COMPATIBLE.defaultModel) }
     var consentChecked by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("ربط مساعد خارجي (APIs رسمية)") },
+        title = { Text("ربط نموذج مستقل / خادم محلي") },
         text = {
             Column(
                 modifier = Modifier
@@ -279,12 +298,12 @@ fun ExternalAiManagerDialog(
                 Surface(color = ShamSurfaceDark, shape = RoundedCornerShape(10.dp)) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "توضيح أمني وتقني:",
+                            "استقلالية كاملة وتشفير محلي:",
                             style = MaterialTheme.typography.labelMedium,
                             color = ShamWarning
                         )
                         Text(
-                            "الربط يتم عبر مفاتيح API الرسمية (HTTPS) وبحساب/فوترة API مستقلة، ولا يربط بتطبيق ChatGPT المثبت أو الاشتراك الاستهلاكي. تُشفّر جميع المفاتيح محلياً بـ Android Keystore.",
+                            "يعمل Sham AI بنماذجه المدمجة والمحلية دون الحاجة إلى ChatGPT. يمكنك هنا ربط خادم نماذج محلي على الهاتف/الشبكة (مثل Ollama) أو واجهة API مستقلة عبر HTTPS مع تشفير المفاتيح محلياً.",
                             style = MaterialTheme.typography.bodySmall,
                             color = ShamSilverMuted
                         )

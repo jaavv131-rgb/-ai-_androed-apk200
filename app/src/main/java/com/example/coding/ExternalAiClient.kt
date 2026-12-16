@@ -31,11 +31,13 @@ class ExternalAiClient(
 
     fun validateEndpointUrl(rawUrl: String): String {
         val clean = rawUrl.trim().trimEnd('/')
+        require(!clean.contains("api.openai.com", ignoreCase = true) && !clean.contains("chatgpt.com", ignoreCase = true)) {
+            "تم إلغاء ربط ChatGPT و OpenAI من Sham AI. استخدم المحرك المدمج أو نموذجاً محلياً مستقلاً."
+        }
         val isHttps = clean.startsWith("https://", ignoreCase = true)
-        val isLoopbackTest = allowLoopbackForTesting &&
-            (clean.startsWith("http://127.0.0.1") || clean.startsWith("http://localhost"))
-        require(isHttps || isLoopbackTest) {
-            "يجب أن يبدأ رابط المزود الخارجي بـ https:// لضمان تشفير البيانات."
+        val isLocalInference = clean.startsWith("http://127.0.0.1") || clean.startsWith("http://localhost")
+        require(isHttps || isLocalInference) {
+            "يجب استخدام رابط محلي (localhost / 127.0.0.1) أو رابط مشفر https://."
         }
         return clean
     }
@@ -47,8 +49,11 @@ class ExternalAiClient(
     ): Result<ExternalTestResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = validateEndpointUrl(baseUrl.ifBlank { providerType.defaultBaseUrl })
+            val isLocal = cleanBase.startsWith("http://127.0.0.1") || cleanBase.startsWith("http://localhost")
             val key = rawApiKey.trim()
-            require(key.isNotEmpty()) { "يرجى إدخال مفتاح API صحيح قبل اختبار الاتصال." }
+            if (!isLocal) {
+                require(key.isNotEmpty()) { "يرجى إدخال مفتاح API صحيح قبل اختبار الاتصال." }
+            }
 
             val request = when (providerType) {
                 ExternalAiProviderType.GEMINI -> Request.Builder()
@@ -63,10 +68,9 @@ class ExternalAiClient(
                     .get()
                     .build()
 
-                ExternalAiProviderType.OPENAI,
                 ExternalAiProviderType.COMPATIBLE -> Request.Builder()
                     .url("$cleanBase/models")
-                    .header("Authorization", "Bearer $key")
+                    .apply { if (key.isNotEmpty()) header("Authorization", "Bearer $key") }
                     .get()
                     .build()
             }
@@ -106,24 +110,115 @@ class ExternalAiClient(
     ): Result<StudioAiEditPlan> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = validateEndpointUrl(baseUrl.ifBlank { providerType.defaultBaseUrl })
+            val isLocal = cleanBase.startsWith("http://127.0.0.1") || cleanBase.startsWith("http://localhost")
             val key = rawApiKey.trim()
-            require(key.isNotEmpty()) { "مفتاح API غير مضبوط لهذا المزود." }
+            if (!isLocal) require(key.isNotEmpty()) { "مفتاح API غير مضبوط لهذا المزود." }
             val model = modelId.trim().ifBlank { providerType.defaultModel }
             val imgB64 = attachedBitmap?.let(::bitmapToJpegBase64)
 
             val rawResponseText = when (providerType) {
-                ExternalAiProviderType.OPENAI,
-                ExternalAiProviderType.COMPATIBLE -> callOpenAiChat(cleanBase, key, model, systemInstruction, userPrompt, imgB64)
-
+                ExternalAiProviderType.COMPATIBLE -> callCompatibleChatCompletions(cleanBase, key, model, systemInstruction, userPrompt, imgB64)
                 ExternalAiProviderType.GEMINI -> callGeminiRest(cleanBase, key, model, systemInstruction, userPrompt, imgB64)
-
                 ExternalAiProviderType.ANTHROPIC -> callAnthropicMessages(cleanBase, key, model, systemInstruction, userPrompt, imgB64)
             }
             parseAiEditPlan(rawResponseText)
         }
     }
 
-    private fun callOpenAiChat(
+    suspend fun generateGeneralChatReply(
+        providerType: ExternalAiProviderType,
+        baseUrl: String,
+        rawApiKey: String,
+        modelId: String,
+        systemInstruction: String,
+        historyPairs: List<Pair<String, String>>,
+        userPrompt: String,
+        attachedBitmaps: List<Bitmap> = emptyList()
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = validateEndpointUrl(baseUrl.ifBlank { providerType.defaultBaseUrl })
+            val isLocal = cleanBase.startsWith("http://127.0.0.1") || cleanBase.startsWith("http://localhost")
+            val key = rawApiKey.trim()
+            if (!isLocal) require(key.isNotEmpty()) { "مفتاح API غير مضبوط لهذا المزود." }
+            val model = modelId.trim().ifBlank { providerType.defaultModel }
+            val imgB64 = attachedBitmaps.firstOrNull { !it.isRecycled }?.let(::bitmapToJpegBase64)
+            val contextPrompt = buildString {
+                if (historyPairs.isNotEmpty()) {
+                    append("سياق المحادثة السابقة:\n")
+                    historyPairs.takeLast(8).forEach { (role, text) ->
+                        val label = if (role == "model") "المساعد" else "المستخدم"
+                        append("$label: ${text.take(1000)}\n")
+                    }
+                    append("\nالطلب الحالي:\n")
+                }
+                append(userPrompt)
+            }
+            when (providerType) {
+                ExternalAiProviderType.COMPATIBLE ->
+                    callCompatibleChatCompletions(cleanBase, key, model, systemInstruction, contextPrompt, imgB64)
+
+                ExternalAiProviderType.GEMINI ->
+                    callGeminiPlainText(cleanBase, key, model, systemInstruction, contextPrompt, imgB64)
+
+                ExternalAiProviderType.ANTHROPIC ->
+                    callAnthropicMessages(cleanBase, key, model, systemInstruction, contextPrompt, imgB64)
+            }.trim().ifBlank { error("استجابة فارغة من النموذج المحدد.") }
+        }
+    }
+
+    private fun callGeminiPlainText(
+        cleanBase: String,
+        key: String,
+        model: String,
+        systemInstruction: String,
+        userPrompt: String,
+        imgB64: String?
+    ): String {
+        val parts = JSONArray().apply {
+            if (imgB64 != null) {
+                put(JSONObject().apply {
+                    put("inlineData", JSONObject().apply {
+                        put("mimeType", "image/jpeg")
+                        put("data", imgB64)
+                    })
+                })
+            }
+            put(JSONObject().apply { put("text", userPrompt) })
+        }
+        val payload = JSONObject().apply {
+            put("systemInstruction", JSONObject().apply {
+                put("parts", JSONArray().apply {
+                    put(JSONObject().apply { put("text", systemInstruction) })
+                })
+            })
+            put("contents", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", parts)
+                })
+            })
+        }
+        val req = Request.Builder()
+            .url("$cleanBase/models/$model:generateContent?key=$key")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                error("خطأ Gemini API (${resp.code}): ${extractApiError(body)}")
+            }
+            val json = JSONObject(body)
+            return json.getJSONArray("candidates")
+                .getJSONObject(0)
+                .getJSONObject("content")
+                .getJSONArray("parts")
+                .getJSONObject(0)
+                .getString("text")
+        }
+    }
+
+    private fun callCompatibleChatCompletions(
         cleanBase: String,
         key: String,
         model: String,
@@ -165,7 +260,7 @@ class ExternalAiClient(
 
         val req = Request.Builder()
             .url("$cleanBase/chat/completions")
-            .header("Authorization", "Bearer $key")
+            .apply { if (key.isNotEmpty()) header("Authorization", "Bearer $key") }
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
@@ -312,7 +407,6 @@ class ExternalAiClient(
                     }
                 }.take(30)
             }
-            ExternalAiProviderType.OPENAI,
             ExternalAiProviderType.ANTHROPIC,
             ExternalAiProviderType.COMPATIBLE -> {
                 val arr = root.optJSONArray("data") ?: return@runCatching emptyList()

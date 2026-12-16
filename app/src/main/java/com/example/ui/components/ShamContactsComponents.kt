@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
@@ -292,7 +293,9 @@ fun ContactsAndSearchTabContent(
     onDisableContactsSyncAndDelete: () -> Unit,
     onSavePhone: (countryCode: String, rawLocalPhone: String, searchableByPhone: Boolean) -> Unit,
     onDeletePhone: () -> Unit,
-    onPermissionDeniedBanner: (String) -> Unit
+    onPermissionDeniedBanner: (String) -> Unit,
+    onReportPeer: (ChatDirectoryProfileDto) -> Unit = {},
+    onReportSavedContact: (UserContactDto) -> Unit = {}
 ) {
     val context = LocalContext.current
     val defaultCountry = userProfile?.phoneCountryCode?.takeIf { it.isNotBlank() } ?: "+963"
@@ -395,6 +398,12 @@ fun ContactsAndSearchTabContent(
                                         Icon(Icons.Outlined.PersonAdd, contentDescription = "إضافة لجهات الاتصال", tint = ShamBlue)
                                     }
                                 }
+                                IconButton(
+                                    onClick = { onReportPeer(peer) },
+                                    modifier = Modifier.testTag("search_report_peer_${peer.userId}")
+                                ) {
+                                    Icon(Icons.Outlined.Flag, contentDescription = "إبلاغ عن الحساب", tint = ShamWarning)
+                                }
                             }
                         }
                     }
@@ -475,6 +484,9 @@ fun ContactsAndSearchTabContent(
                         }
                         IconButton(onClick = { onStartChatWithSaved(contact.contactUid, contact.displayName) }) {
                             Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = "بدء محادثة", tint = ShamEmerald)
+                        }
+                        IconButton(onClick = { onReportSavedContact(contact) }) {
+                            Icon(Icons.Outlined.Flag, contentDescription = "إبلاغ عن جهة الاتصال", tint = ShamWarning)
                         }
                         IconButton(onClick = { onRemoveSavedContact(contact.contactUid) }) {
                             Icon(Icons.Outlined.Delete, contentDescription = "حذف جهة الاتصال", tint = ShamSilverMuted)

@@ -39,6 +39,7 @@ private object ShamDataStoreRegistry {
 data class ShamSettingsState(
     val typography: ShamTypographyPrefs = ShamTypographyPrefs(),
     val selectedModelKey: String = "SHAM",
+    val activeExternalProviderId: String = "",
     val voiceBackgroundEnabled: Boolean = false,
     val merchantModeEnabled: Boolean = false,
     val guestModeAccepted: Boolean = false,
@@ -49,7 +50,12 @@ data class ShamSettingsState(
     val lastSyncTimestamp: Long = 0L,
     val hideNotificationPreview: Boolean = false,
     val deviceSessionUid: String = "",
-    val deviceSessionEpoch: Long = -1L
+    val deviceSessionEpoch: Long = -1L,
+    val preferOfflineLocalMode: Boolean = false,
+    val exportWatermarkEnabled: Boolean = true,
+    val mapDarkMode: Boolean = true,
+    val mapStyleKey: String = "standard",
+    val mapOfflineOnly: Boolean = false
 )
 
 class SettingsDataStore(private val context: Context) {
@@ -62,6 +68,7 @@ class SettingsDataStore(private val context: Context) {
         val FONT_SCALE = floatPreferencesKey("font_scale")
         val FONT_WEIGHT = intPreferencesKey("font_weight_level")
         val MODEL_KEY = stringPreferencesKey("selected_model_key")
+        val ACTIVE_EXTERNAL_PROVIDER_ID = stringPreferencesKey("active_external_provider_id")
         val VOICE_BG = booleanPreferencesKey("voice_bg_enabled")
         val MERCHANT_MODE = booleanPreferencesKey("merchant_mode_enabled")
         val GUEST_ACCEPTED = booleanPreferencesKey("guest_mode_accepted")
@@ -73,6 +80,11 @@ class SettingsDataStore(private val context: Context) {
         val HIDE_NOTIFY_PREVIEW = booleanPreferencesKey("hide_notification_preview")
         val DEVICE_SESSION_UID = stringPreferencesKey("device_session_uid")
         val DEVICE_SESSION_EPOCH = longPreferencesKey("device_session_epoch")
+        val PREFER_OFFLINE_LOCAL = booleanPreferencesKey("prefer_offline_local_mode")
+        val EXPORT_WATERMARK = booleanPreferencesKey("export_watermark_enabled")
+        val MAP_DARK_MODE = booleanPreferencesKey("map_dark_mode")
+        val MAP_STYLE_KEY = stringPreferencesKey("map_style_key")
+        val MAP_OFFLINE_ONLY = booleanPreferencesKey("map_offline_only")
     }
 
     val settingsFlow: Flow<ShamSettingsState> = dataStore.data.map { prefs ->
@@ -86,6 +98,7 @@ class SettingsDataStore(private val context: Context) {
                 fontWeightLevel = (prefs[Keys.FONT_WEIGHT] ?: 400).coerceIn(300, 700)
             ),
             selectedModelKey = prefs[Keys.MODEL_KEY] ?: "SHAM",
+            activeExternalProviderId = prefs[Keys.ACTIVE_EXTERNAL_PROVIDER_ID] ?: "",
             voiceBackgroundEnabled = prefs[Keys.VOICE_BG] ?: false,
             merchantModeEnabled = prefs[Keys.MERCHANT_MODE] ?: false,
             guestModeAccepted = prefs[Keys.GUEST_ACCEPTED] ?: false,
@@ -96,7 +109,12 @@ class SettingsDataStore(private val context: Context) {
             lastSyncTimestamp = prefs[Keys.LAST_SYNC] ?: 0L,
             hideNotificationPreview = prefs[Keys.HIDE_NOTIFY_PREVIEW] ?: false,
             deviceSessionUid = prefs[Keys.DEVICE_SESSION_UID] ?: "",
-            deviceSessionEpoch = prefs[Keys.DEVICE_SESSION_EPOCH] ?: -1L
+            deviceSessionEpoch = prefs[Keys.DEVICE_SESSION_EPOCH] ?: -1L,
+            preferOfflineLocalMode = prefs[Keys.PREFER_OFFLINE_LOCAL] ?: false,
+            exportWatermarkEnabled = prefs[Keys.EXPORT_WATERMARK] ?: true,
+            mapDarkMode = prefs[Keys.MAP_DARK_MODE] ?: true,
+            mapStyleKey = prefs[Keys.MAP_STYLE_KEY] ?: "standard",
+            mapOfflineOnly = prefs[Keys.MAP_OFFLINE_ONLY] ?: false
         )
     }
 
@@ -175,7 +193,14 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun setSelectedModel(modelKey: String) {
-        dataStore.edit { it[Keys.MODEL_KEY] = modelKey }
+        dataStore.edit {
+            it[Keys.MODEL_KEY] = modelKey
+            it[Keys.ACTIVE_EXTERNAL_PROVIDER_ID] = ""
+        }
+    }
+
+    suspend fun setActiveExternalProviderId(providerId: String) {
+        dataStore.edit { it[Keys.ACTIVE_EXTERNAL_PROVIDER_ID] = providerId.trim() }
     }
 
     suspend fun setVoiceBackgroundEnabled(enabled: Boolean) {
@@ -219,5 +244,25 @@ class SettingsDataStore(private val context: Context) {
             it[Keys.DEVICE_SESSION_UID] = ""
             it[Keys.DEVICE_SESSION_EPOCH] = -1L
         }
+    }
+
+    suspend fun setPreferOfflineLocalMode(enabled: Boolean) {
+        dataStore.edit { it[Keys.PREFER_OFFLINE_LOCAL] = enabled }
+    }
+
+    suspend fun setExportWatermarkEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.EXPORT_WATERMARK] = enabled }
+    }
+
+    suspend fun setMapDarkMode(dark: Boolean) {
+        dataStore.edit { it[Keys.MAP_DARK_MODE] = dark }
+    }
+
+    suspend fun setMapStyleKey(styleKey: String) {
+        dataStore.edit { it[Keys.MAP_STYLE_KEY] = styleKey }
+    }
+
+    suspend fun setMapOfflineOnly(enabled: Boolean) {
+        dataStore.edit { it[Keys.MAP_OFFLINE_ONLY] = enabled }
     }
 }

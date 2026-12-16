@@ -54,7 +54,7 @@ class CodingStudioViewModel(
     private val context = container.appContext
     private val repo: CodingStudioRepository = container.codingStudioRepository
 
-    val isGuestMode: Boolean get() = currentUserId == null
+    val isGuestMode: Boolean get() = false
 
     private val _projects = MutableStateFlow<List<StudioProject>>(emptyList())
     val projects: StateFlow<List<StudioProject>> = _projects.asStateFlow()
@@ -144,11 +144,7 @@ class CodingStudioViewModel(
         _externalConnections.value = repo.listExternalConnections()
     }
 
-    private fun requireSignedIn(actionName: String = "استوديو البرمجة"): Boolean {
-        if (currentUserId != null) return true
-        _statusBanner.value = "ميزة «$actionName» متاحة فقط بعد تسجيل الدخول بحساب Google."
-        return false
-    }
+    private fun requireSignedIn(@Suppress("UNUSED_PARAMETER") actionName: String = "استوديو البرمجة"): Boolean = true
 
     fun clearStatusBanner() {
         _statusBanner.value = null
@@ -177,6 +173,20 @@ class CodingStudioViewModel(
             refreshProjectList(created.id)
             _activeTab.value = StudioTab.CHAT
             _statusBanner.value = "تم إنشاء مشروع «${created.name}» (${type.arabicLabel})."
+        }
+    }
+
+    fun createProjectFromTemplate(templateId: String, name: String) {
+        if (!requireSignedIn("إنشاء مشروع من قالب")) return
+        val template = StudioProjectTemplates.starterTemplates.firstOrNull { it.id == templateId } ?: return
+        viewModelScope.launch {
+            val finalName = name.trim().ifBlank { template.titleAr }
+            val created = repo.createProject(finalName, template.projectType, template.subtitleAr)
+            val templateFiles = StudioProjectTemplates.createTemplateFiles(template.id, finalName)
+            val saved = repo.saveProject(created.copy(files = templateFiles))
+            refreshProjectList(saved.id)
+            _activeTab.value = StudioTab.PREVIEW
+            _statusBanner.value = "تم إنشاء مشروع «${saved.name}» من قالب ${template.titleAr}."
         }
     }
 
@@ -303,6 +313,28 @@ class CodingStudioViewModel(
                 }
                 .onFailure { err ->
                     _statusBanner.value = "تعذر تصدير ZIP: ${err.localizedMessage}"
+                }
+        }
+    }
+
+    fun importProjectZip(uri: Uri) {
+        if (!requireSignedIn("استيراد مشروع ZIP")) return
+        viewModelScope.launch {
+            val docName = runCatching {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+                }
+            }.getOrNull().orEmpty().ifBlank { "مشروع مستورد" }
+
+            repo.importProjectFromZipUri(uri, docName)
+                .onSuccess { imported ->
+                    refreshProjectList(imported.id)
+                    _activeTab.value = StudioTab.FILES
+                    _statusBanner.value = "تم استيراد «${imported.name}» (${imported.files.size} ملفاً)."
+                }
+                .onFailure { err ->
+                    _statusBanner.value = "تعذر استيراد ZIP: ${err.localizedMessage ?: "أرشيف غير صالح"}"
                 }
         }
     }

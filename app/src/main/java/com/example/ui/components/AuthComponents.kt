@@ -364,12 +364,12 @@ fun AccountStatusCard(
                 }
             } else {
                 Text(
-                    stringResource(R.string.guest_mode_badge),
+                    "الوصول الكامل مفعل محلياً (بدون تسجيل دخول)",
                     style = MaterialTheme.typography.titleMedium,
-                    color = ShamSilverBright
+                    color = ShamEmerald
                 )
                 Text(
-                    "سجّل الدخول بحساب Google لفتح جميع المزايا المتقدمة والمزامنة السحابية.",
+                    "تعمل جميع أدوات التطبيق والذكاء الاصطناعي بالكامل. يمكنك اختيارياً تسجيل الدخول بحساب Google للمزامنة السحابية.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ShamSilverMuted
                 )

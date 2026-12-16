@@ -23,12 +23,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.ManageAccounts
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storefront
@@ -107,7 +113,7 @@ fun LibraryScreen(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع", tint = ShamSilverBright)
                 }
                 Text(
-                    text = if (isGuest) "محادثات جلسة الزائر" else "مكتبة المحادثات المحفوظة",
+                    text = "مكتبة المحادثات المحفوظة",
                     style = MaterialTheme.typography.titleLarge,
                     color = ShamSilverBright
                 )
@@ -168,14 +174,33 @@ fun SettingsAndSupportScreen(
     val syncMessage by mainViewModel.syncMessage.collectAsStateWithLifecycle()
     val guestLockPrompt by mainViewModel.guestLockPrompt.collectAsStateWithLifecycle()
     val auditLogs by mainViewModel.auditLogs.collectAsStateWithLifecycle()
+    val localPacks by mainViewModel.localModelPacks.collectAsStateWithLifecycle()
+    val activeLocalPackId by mainViewModel.activeLocalPackId.collectAsStateWithLifecycle()
+    val localModelStatus by mainViewModel.localModelStatus.collectAsStateWithLifecycle()
+    val hardwareStatus = remember { mainViewModel.inspectHardware() }
+    val backupBusy by mainViewModel.backupBusy.collectAsStateWithLifecycle()
+    val backupStatus by mainViewModel.backupStatus.collectAsStateWithLifecycle()
     val releases by toolsViewModel.releases.collectAsStateWithLifecycle()
     val updateStatus by toolsViewModel.updateStatus.collectAsStateWithLifecycle()
     val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+    val isOnlineNow = remember(syncMessage, backupStatus) { mainViewModel.isOnline() }
 
     var showWipeConfirm by remember { mutableStateOf(false) }
 
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) toolsViewModel.inspectLocalApkUpdate(uri)
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) mainViewModel.exportLocalBackup(uri)
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) mainViewModel.importLocalBackup(uri)
     }
 
     BackHandler(onBack = onBack)
@@ -205,17 +230,6 @@ fun SettingsAndSupportScreen(
             onAuthSuccess = onAuthChanged
         )
 
-        if (currentUser == null) {
-            OutlinedButton(
-                onClick = { mainViewModel.deleteGuestSessionAndChats() },
-                modifier = Modifier.fillMaxWidth().testTag("settings_delete_guest_session_btn")
-            ) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = ShamWarning, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.guest_delete_session_cta), color = ShamWarning)
-            }
-        }
-
         syncMessage?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
         }
@@ -224,9 +238,7 @@ fun SettingsAndSupportScreen(
         }
 
         ShamGlassCard(
-            onClick = {
-                if (currentUser == null) onOpenAuthPortal() else onOpenAccountInfo()
-            },
+            onClick = { onOpenAccountInfo() },
             modifier = Modifier.testTag("settings_open_account_info")
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -258,14 +270,14 @@ fun SettingsAndSupportScreen(
             }
         }
 
-        // Model Selection
+        // Model Selection + Local Offline Packs Manager
         ShamGlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("نموذج الذكاء الاصطناعي (مجاني للجميع)", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
+                Text("نماذج Sham AI والعمل المحلي", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
                 ShamModelTier.entries.forEach { tier ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         RadioButton(
-                            selected = settings.selectedModelKey == tier.key,
+                            selected = !settings.preferOfflineLocalMode && settings.selectedModelKey == tier.key,
                             onClick = { mainViewModel.setModelTier(tier) }
                         )
                         Column(Modifier.weight(1f)) {
@@ -274,6 +286,164 @@ fun SettingsAndSupportScreen(
                         }
                     }
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("الوضع المحلي المستقل (بدون إنترنت)", style = MaterialTheme.typography.titleSmall, color = ShamBlue)
+                        Text("تشغيل المحادثة عبر المحرك المحلي وتوفير الشبكة", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                    }
+                    Switch(
+                        checked = settings.preferOfflineLocalMode,
+                        onCheckedChange = { mainViewModel.setPreferOfflineLocalMode(it) },
+                        modifier = Modifier.testTag("settings_offline_mode_switch")
+                    )
+                }
+            }
+        }
+
+        ShamGlassCard(modifier = Modifier.testTag("settings_local_models_card")) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Memory, contentDescription = null, tint = ShamEmerald)
+                    Column(Modifier.weight(1f)) {
+                        Text("النماذج والحزم المحلية على الهاتف", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
+                        Text(
+                            "${hardwareStatus.recommendedProfileName} • مساحة متاحة ${hardwareStatus.freeStorageMb} MB",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ShamBlue
+                        )
+                    }
+                }
+                localModelStatus?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
+                }
+                localPacks.forEach { pack ->
+                    val isActive = pack.id == activeLocalPackId
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ShamObsidian.copy(alpha = 0.5f))
+                            .padding(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "${pack.nameAr} (v${pack.version})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isActive) ShamEmerald else ShamSilverBright
+                                )
+                                Text(
+                                    text = if (pack.isBuiltIn) "مدمج داخل التطبيق" else if (pack.isInstalled) "مثبّت محلياً (${pack.sizeBytes / 1024} KB)" else "قابل للتنزيل (${pack.sizeBytes / 1024} KB)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ShamBlue
+                                )
+                            }
+                            if (!pack.isInstalled) {
+                                Button(
+                                    onClick = { mainViewModel.installOrUpdateLocalPack(pack.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                                    modifier = Modifier.testTag("local_pack_install_${pack.id}")
+                                ) {
+                                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("تنزيل")
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { mainViewModel.selectLocalPack(pack.id) },
+                                        modifier = Modifier.testTag("local_pack_select_${pack.id}")
+                                    ) {
+                                        Text(if (isActive) "نشط" else "تفعيل")
+                                    }
+                                    if (!pack.isBuiltIn) {
+                                        IconButton(
+                                            onClick = { mainViewModel.deleteLocalPack(pack.id) },
+                                            modifier = Modifier.testTag("local_pack_delete_${pack.id}")
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "حذف الحزمة", tint = ShamError)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text("القدرات: ${pack.capabilitiesAr}", style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
+                        Text("الحدود: ${pack.limitationsAr}", style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
+                    }
+                }
+            }
+        }
+
+        // Local Backup & Restore Card
+        ShamGlassCard(modifier = Modifier.testTag("settings_backup_card")) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Backup, contentDescription = null, tint = ShamEmerald)
+                    Text("النسخ الاحتياطي والاستعادة المحلية (ZIP)", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
+                }
+                Text(
+                    "احفظ أو استعد محادثاتك، الملاحظات، التذكيرات، المصاريف، مشاريع البرمجة والفيديو والمؤثرات دون تضمين كلمات المرور أو المفاتيح السرية.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamSilverMuted
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { backupExportLauncher.launch("sham_ai_backup_${System.currentTimeMillis()}.zip") },
+                        enabled = !backupBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                        modifier = Modifier.weight(1f).testTag("backup_export_btn")
+                    ) {
+                        Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("تصدير نسخة")
+                    }
+                    OutlinedButton(
+                        onClick = { backupImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        enabled = !backupBusy,
+                        modifier = Modifier.weight(1f).testTag("backup_import_btn")
+                    ) {
+                        Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("استعادة نسخة")
+                    }
+                }
+                backupStatus?.let { status ->
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = ShamEmerald, modifier = Modifier.testTag("backup_status_text"))
+                }
+            }
+        }
+
+        // Honest Offline Local vs Online Cloud Capabilities Registry
+        ShamGlassCard(modifier = Modifier.testTag("settings_capabilities_card")) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        if (isOnlineNow) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = if (isOnlineNow) ShamEmerald else ShamWarning
+                    )
+                    Text(
+                        if (isOnlineNow) "الحالة الآن: متصل بالإنترنت (السحابي والمحلي متاحان)"
+                        else "الحالة الآن: وضع محلي بدون إنترنت",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ShamSilverBright
+                    )
+                }
+                Text(
+                    "• يعمل بدون إنترنت: المحادثة بالمحرك المحلي، الملاحظات، التذكيرات، المصاريف، محرر البرمجة المحلي، محرر الفيديو متعدد المسارات، تصدير MP4، حزم المؤثرات المحفوظة، والنسخ الاحتياطي.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamEmerald
+                )
+                Text(
+                    "• يتطلب اتصالاً بالإنترنت: نماذج Gemini السحابية، البحث الحي، توليد الصور والمونتاج الذكي السحابي، وخرائط Google والمراسلة الفورية.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamSilverMuted
+                )
             }
         }
 

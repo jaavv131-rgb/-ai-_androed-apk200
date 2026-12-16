@@ -4,10 +4,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SyncedContactEntity
+import com.example.data.remote.AppAnnouncementDto
+import com.example.data.remote.BannedUserDto
 import com.example.data.remote.BlockRecordDto
 import com.example.data.remote.ChatDirectoryProfileDto
 import com.example.data.remote.ShamChatMessageDto
 import com.example.data.remote.ShamChatThreadDto
+import com.example.data.remote.ShamMapPoint
 import com.example.data.remote.ShamSearchMode
 import com.example.data.remote.ShamStatusDto
 import com.example.data.remote.SupportReplyDto
@@ -43,10 +46,23 @@ class ShamCommunityViewModel(
 
     private val repo = container.shamChatRepository
     private val contactsRepo = container.shamContactsRepository
+    private val adminRepo = container.adminRepository
     private val userSyncRepo = container.firestoreSyncRepository
     private val settingsStore = container.settingsStore
     private val dao = container.dao
     private val context = container.appContext
+
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _myBanRecord = MutableStateFlow<BannedUserDto?>(null)
+    val myBanRecord: StateFlow<BannedUserDto?> = _myBanRecord.asStateFlow()
+
+    private val _activeAnnouncements = MutableStateFlow<List<AppAnnouncementDto>>(emptyList())
+    val activeAnnouncements: StateFlow<List<AppAnnouncementDto>> = _activeAnnouncements.asStateFlow()
+
+    private val _pendingSharedLocation = MutableStateFlow<ShamMapPoint?>(null)
+    val pendingSharedLocation: StateFlow<ShamMapPoint?> = _pendingSharedLocation.asStateFlow()
 
     private val _myUserProfile = MutableStateFlow<UserProfileDto?>(null)
     val myUserProfile: StateFlow<UserProfileDto?> = _myUserProfile.asStateFlow()
@@ -157,6 +173,9 @@ class ShamCommunityViewModel(
         viewModelScope.launch { repo.observeSharedStatuses().collect { _sharedStatuses.value = it } }
         viewModelScope.launch { repo.observeMyReports().collect { _myReports.value = it } }
         viewModelScope.launch { repo.observeMySupportTickets().collect { _mySupportTickets.value = it } }
+        viewModelScope.launch { adminRepo.observeIsAdmin(uid).collect { _isAdmin.value = it } }
+        viewModelScope.launch { adminRepo.observeMyBanRecord(uid).collect { _myBanRecord.value = it } }
+        viewModelScope.launch { adminRepo.observeActiveAnnouncements(uid).collect { _activeAnnouncements.value = it } }
     }
 
     fun clearBanner() {
@@ -488,6 +507,51 @@ class ShamCommunityViewModel(
                 replyToMessageId = replyTo?.id,
                 replyToPreview = replyTo?.text?.take(120)
             ).onFailure { _statusBanner.value = it.localizedMessage }
+        }
+    }
+
+    fun stageLocationForShamChat(lat: Double, lng: Double, label: String) {
+        val point = ShamMapPoint(
+            latitude = lat,
+            longitude = lng,
+            label = label.ifBlank { "موقع محدد" },
+            address = "%.5f, %.5f".format(lat, lng)
+        )
+        val currentChat = _activeChatId.value
+        if (currentChat != null) {
+            sendLocationMessage(lat, lng, point.label, currentChat)
+        } else {
+            _pendingSharedLocation.value = point
+            _statusBanner.value = "اختر محادثة لإرسال الموقع: ${point.label}"
+        }
+    }
+
+    fun clearStagedLocation() {
+        _pendingSharedLocation.value = null
+    }
+
+    fun sendLocationMessage(
+        latitude: Double,
+        longitude: Double,
+        label: String,
+        targetChatId: String? = null
+    ) {
+        val chatId = targetChatId ?: _activeChatId.value ?: return
+        val coords = "%.5f, %.5f".format(latitude, longitude)
+        val cleanLabel = label.trim().ifBlank { "موقع مشترك" }
+        val payloadText = "$cleanLabel\n$coords"
+        viewModelScope.launch {
+            _pendingSharedLocation.value = null
+            repo.sendChatMessage(
+                chatId = chatId,
+                messageType = "location",
+                text = payloadText,
+                mediaName = coords
+            ).onSuccess {
+                _statusBanner.value = "تم إرسال الموقع إلى المحادثة."
+            }.onFailure {
+                _statusBanner.value = it.localizedMessage
+            }
         }
     }
 

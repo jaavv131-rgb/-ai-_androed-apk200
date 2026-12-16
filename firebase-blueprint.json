@@ -221,7 +221,7 @@
         "chatId": { "type": "string" },
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["text", "image", "video_preview", "file"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "video_preview", "file", "location"] },
         "text": { "type": "string" },
         "mediaData": { "type": "string" },
         "mediaName": { "type": "string" },
@@ -273,6 +273,7 @@
         "description": { "type": "string" },
         "screenshotData": { "type": "string" },
         "status": { "type": "string", "enum": ["pending", "in_review", "resolved", "dismissed"] },
+        "adminNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -311,6 +312,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ticketId", "senderId", "senderName", "fromAdmin", "body", "createdAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Zero-trust admin role document provisioned server-side or via Firebase Console",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "BannedUserRecord": {
+      "title": "BannedUserRecord",
+      "description": "Account ban record restricting Sham Chat and Status writes",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "reason": { "type": "string" },
+        "bannedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "displayName", "reason", "bannedBy", "createdAt"]
+    },
+    "AppAnnouncement": {
+      "title": "AppAnnouncement",
+      "description": "Admin-published in-app announcement or maintenance notice",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "severity": { "type": "string", "enum": ["info", "warning", "urgent"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "severity", "active", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -384,7 +422,19 @@
     },
     "/support_tickets/{ticketId}/replies/{replyId}": {
       "schema": { "$ref": "#/entities/SupportTicketReply" },
-      "description": "User replies on support tickets"
+      "description": "User and verified admin replies on support tickets"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Zero-trust admin membership documents (owner get only; client writes forbidden)"
+    },
+    "/banned_users/{targetUid}": {
+      "schema": { "$ref": "#/entities/BannedUserRecord" },
+      "description": "Admin-managed banned users registry blocking Sham Chat and Status writes"
+    },
+    "/app_announcements/{annId}": {
+      "schema": { "$ref": "#/entities/AppAnnouncement" },
+      "description": "Admin-published announcements readable by signed-in users"
     }
   }
 }

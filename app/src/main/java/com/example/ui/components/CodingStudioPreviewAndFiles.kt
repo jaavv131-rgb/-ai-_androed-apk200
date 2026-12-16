@@ -26,27 +26,35 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,8 +83,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.coding.AndroidValidationReport
+import com.example.coding.CodeDiagnosticsAndDiff
+import com.example.coding.CodeLanguage
+import com.example.coding.DiagnosticSeverity
+import com.example.coding.DiffLineType
 import com.example.coding.StudioProject
+import com.example.coding.StudioProjectTemplates
 import com.example.coding.StudioProjectType
+import com.example.coding.StudioRevision
+import com.example.coding.SyntaxHighlightVisualTransformation
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
@@ -113,7 +128,28 @@ fun StudioLivePreviewPane(
     modifier: Modifier = Modifier
 ) {
     var reloadNonce by remember { mutableIntStateOf(0) }
-    var desktopMode by remember { mutableStateOf(false) }
+    var viewportMode by remember { mutableStateOf("phone") } // "phone" | "tablet" | "desktop"
+    val desktopMode = viewportMode == "desktop"
+    val htmlFiles = remember(project.files) {
+        project.files.filter { it.path.endsWith(".html", true) || it.path.endsWith(".htm", true) }
+    }
+    var selectedHtmlPath by remember(project.id, htmlFiles) {
+        mutableStateOf(
+            htmlFiles.firstOrNull { it.path.equals("index.html", true) }?.path
+                ?: htmlFiles.firstOrNull()?.path
+        )
+    }
+    val effectivePreviewHtml = remember(project.files, previewHtml, selectedHtmlPath) {
+        val targetPath = selectedHtmlPath
+        if (previewHtml != null && (targetPath == null || targetPath.equals("index.html", true))) {
+            previewHtml
+        } else if (targetPath != null) {
+            val reordered = project.files.sortedByDescending { it.path == targetPath }
+            StudioProjectTemplates.buildWebPreviewHtml(reordered) ?: previewHtml
+        } else {
+            previewHtml
+        }
+    }
 
     Column(
         modifier = modifier
@@ -122,7 +158,7 @@ fun StudioLivePreviewPane(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (previewHtml != null) {
+        if (effectivePreviewHtml != null) {
             ShamGlassCard(modifier = Modifier.testTag("studio_web_preview_card")) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -134,10 +170,7 @@ fun StudioLivePreviewPane(
                             Text("المعاينة التفاعلية الحية (HTML/CSS/JS)", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
                             Text("تُحدّث تلقائياً بعد تعديلات المساعد أو الحفظ اليدوي", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
                         }
-                        Row {
-                            TextButton(onClick = { desktopMode = !desktopMode }) {
-                                Text(if (desktopMode) "هاتف" else "واسع")
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 reloadNonce++
                                 onRefreshPreview()
@@ -147,9 +180,48 @@ fun StudioLivePreviewPane(
                         }
                     }
 
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf("phone" to "هاتف", "tablet" to "لوحي", "desktop" to "واسع").forEach { (key, label) ->
+                            FilterChip(
+                                selected = viewportMode == key,
+                                onClick = { viewportMode = key },
+                                label = { Text(label, fontSize = 11.sp) },
+                                modifier = Modifier.testTag("studio_viewport_$key")
+                            )
+                        }
+                    }
+
+                    if (htmlFiles.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            htmlFiles.forEach { hf ->
+                                FilterChip(
+                                    selected = selectedHtmlPath == hf.path,
+                                    onClick = {
+                                        selectedHtmlPath = hf.path
+                                        reloadNonce++
+                                    },
+                                    label = { Text(hf.path, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    val frameWidthModifier = when (viewportMode) {
+                        "phone" -> Modifier.widthIn(max = 360.dp).fillMaxWidth()
+                        "tablet" -> Modifier.widthIn(max = 600.dp).fillMaxWidth()
+                        else -> Modifier.fillMaxWidth()
+                    }
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
+                        modifier = frameWidthModifier
+                            .align(Alignment.CenterHorizontally)
                             .height(360.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .border(1.dp, ShamEmerald.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
@@ -165,19 +237,28 @@ fun StudioLivePreviewPane(
                                     settings.loadWithOverviewMode = desktopMode
                                     webViewClient = object : WebViewClient() {
                                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            val urlStr = request?.url?.toString().orEmpty()
+                                            if (urlStr.startsWith("https://shamstudio.local/")) {
+                                                val relTarget = urlStr.removePrefix("https://shamstudio.local/").trimStart('/')
+                                                val matching = htmlFiles.firstOrNull { it.path.equals(relTarget, ignoreCase = true) }
+                                                if (matching != null) {
+                                                    selectedHtmlPath = matching.path
+                                                    return true
+                                                }
+                                            }
                                             val scheme = request?.url?.scheme.orEmpty()
                                             return scheme !in setOf("https", "about", "data")
                                         }
                                     }
                                     webChromeClient = WebChromeClient()
                                     addJavascriptInterface(PreviewConsoleBridge(onConsoleEvent = onConsoleLog), "ShamPreviewBridge")
-                                    loadDataWithBaseURL("https://shamstudio.local/", previewHtml, "text/html", "UTF-8", null)
+                                    loadDataWithBaseURL("https://shamstudio.local/", effectivePreviewHtml, "text/html", "UTF-8", null)
                                 }
                             },
                             update = { webView ->
                                 webView.settings.useWideViewPort = desktopMode
                                 webView.settings.loadWithOverviewMode = desktopMode
-                                val taggedHtml = "$previewHtml\n<!-- r:$reloadNonce -->"
+                                val taggedHtml = "$effectivePreviewHtml\n<!-- r:$reloadNonce:${selectedHtmlPath.orEmpty()} -->"
                                 webView.loadDataWithBaseURL("https://shamstudio.local/", taggedHtml, "text/html", "UTF-8", null)
                             },
                             modifier = Modifier.fillMaxSize()
@@ -334,12 +415,28 @@ fun StudioFilesAndSnapshotsPane(
     onDeleteFile: (String) -> Unit,
     onRestoreRevision: (String) -> Unit,
     onExportZip: () -> Unit,
+    onImportZip: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showNewFileDialog by remember { mutableStateOf(false) }
     var confirmDeletePath by remember { mutableStateOf<String?>(null) }
     var confirmRestoreRevId by remember { mutableStateOf<String?>(null) }
+    var showFindReplace by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var replaceQuery by remember { mutableStateOf("") }
+    var showProjectSearch by remember { mutableStateOf(false) }
+    var projectSearchQuery by remember { mutableStateOf("") }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var diffRevision by remember { mutableStateOf<StudioRevision?>(null) }
+
+    val diagnostics = remember(project.files) { CodeDiagnosticsAndDiff.analyzeProject(project.files) }
+    val errorCount = remember(diagnostics) { diagnostics.count { it.severity == DiagnosticSeverity.ERROR } }
+    val projectMatches = remember(project.files, projectSearchQuery, showProjectSearch) {
+        if (showProjectSearch && projectSearchQuery.isNotBlank()) {
+            CodeDiagnosticsAndDiff.searchInProject(project.files, projectSearchQuery)
+        } else emptyList()
+    }
 
     Column(
         modifier = modifier
@@ -357,11 +454,105 @@ fun StudioFilesAndSnapshotsPane(
                 ) {
                     Text("ملفات المشروع (${project.files.size})", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
                     Row {
+                        IconButton(onClick = { showProjectSearch = !showProjectSearch }, modifier = Modifier.testTag("studio_project_search_toggle")) {
+                            Icon(Icons.Outlined.Search, contentDescription = "بحث في كامل المشروع", tint = if (showProjectSearch) ShamEmerald else ShamSilverMuted)
+                        }
+                        IconButton(onClick = { showDiagnostics = !showDiagnostics }, modifier = Modifier.testTag("studio_diagnostics_toggle")) {
+                            Icon(Icons.Outlined.BugReport, contentDescription = "فحص أخطاء الكود", tint = if (errorCount > 0) ShamError else if (showDiagnostics) ShamEmerald else ShamSilverMuted)
+                        }
                         IconButton(onClick = { showNewFileDialog = true }, modifier = Modifier.testTag("studio_add_file_button")) {
                             Icon(Icons.Outlined.Add, contentDescription = "ملف جديد", tint = ShamEmerald)
                         }
+                        IconButton(onClick = onImportZip, modifier = Modifier.testTag("studio_import_zip_button")) {
+                            Icon(Icons.Outlined.UploadFile, contentDescription = "استيراد مشروع ZIP", tint = ShamEmerald)
+                        }
                         IconButton(onClick = onExportZip) {
                             Icon(Icons.Outlined.FolderZip, contentDescription = "تصدير ZIP", tint = ShamBlue)
+                        }
+                    }
+                }
+
+                if (showProjectSearch) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ShamObsidian)
+                            .padding(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = projectSearchQuery,
+                            onValueChange = { projectSearchQuery = it },
+                            label = { Text("بحث في جميع ملفات المشروع") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("studio_project_search_input")
+                        )
+                        if (projectSearchQuery.isNotBlank()) {
+                            Text(
+                                text = "النتائج: ${projectMatches.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ShamEmerald
+                            )
+                            projectMatches.take(12).forEach { m ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ShamSurfaceElevated)
+                                        .clickable { onSelectFile(m.filePath) }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Text("${m.filePath}:${m.lineNumber}", style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp), color = ShamBlue)
+                                    Text(m.linePreview, style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp), color = ShamSilverBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showDiagnostics) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ShamObsidian)
+                            .padding(10.dp)
+                            .testTag("studio_diagnostics_panel")
+                    ) {
+                        val warnCount = diagnostics.size - errorCount
+                        Text(
+                            text = "الفحص المحلي: $errorCount خطأ • $warnCount تحذير",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (errorCount > 0) ShamError else ShamEmerald
+                        )
+                        if (diagnostics.isEmpty()) {
+                            Text("لم يتم اكتشاف أخطاء بنيوية في ملفات المشروع.", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                        } else {
+                            diagnostics.take(15).forEach { d ->
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ShamSurfaceElevated)
+                                        .clickable { onSelectFile(d.filePath) }
+                                        .padding(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (d.severity == DiagnosticSeverity.ERROR) Icons.Outlined.ErrorOutline else Icons.Outlined.WarningAmber,
+                                        contentDescription = d.severity.arabicLabel,
+                                        tint = if (d.severity == DiagnosticSeverity.ERROR) ShamError else ShamWarning,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${d.filePath}:${d.line}", style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp), color = ShamBlue)
+                                        Text(d.messageAr, style = MaterialTheme.typography.bodySmall, color = ShamSilverBright)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -402,6 +593,16 @@ fun StudioFilesAndSnapshotsPane(
         }
 
         if (selectedFilePath != null) {
+            val codeLang = remember(selectedFilePath) { CodeLanguage.fromFilePath(selectedFilePath) }
+            val lineCount = remember(editorDraft) { editorDraft.count { it == '\n' } + 1 }
+            val matchCount = remember(editorDraft, findQuery) {
+                if (findQuery.isBlank()) 0
+                else Regex(Regex.escape(findQuery), RegexOption.IGNORE_CASE).findAll(editorDraft).count()
+            }
+            val highlightTransform = remember(codeLang, findQuery) {
+                SyntaxHighlightVisualTransformation(codeLang, findQuery)
+            }
+
             ShamGlassCard(modifier = Modifier.testTag("studio_code_editor_card")) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -409,12 +610,23 @@ fun StudioFilesAndSnapshotsPane(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = selectedFilePath + if (hasUnsavedChanges) " *" else "",
-                            style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                            color = ShamBlue,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = selectedFilePath + if (hasUnsavedChanges) " *" else "",
+                                style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                                color = ShamBlue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${codeLang.displayLabel} • $lineCount سطر",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ShamSilverMuted
+                            )
+                        }
+                        IconButton(onClick = { showFindReplace = !showFindReplace }, modifier = Modifier.testTag("studio_find_replace_toggle")) {
+                            Icon(Icons.Outlined.FindReplace, contentDescription = "بحث واستبدال", tint = if (showFindReplace) ShamEmerald else ShamSilverMuted)
+                        }
                         IconButton(onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText(selectedFilePath, editorDraft))
@@ -433,15 +645,110 @@ fun StudioFilesAndSnapshotsPane(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = editorDraft,
-                        onValueChange = onEditorDraftChange,
-                        textStyle = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, lineHeight = 18.sp, color = ShamSilverBright),
+                    if (showFindReplace) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ShamObsidian)
+                                .padding(8.dp)
+                                .testTag("studio_find_replace_bar")
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = findQuery,
+                                    onValueChange = { findQuery = it },
+                                    label = { Text("بحث في الملف") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("studio_find_input")
+                                )
+                                Text(
+                                    text = "$matchCount نتيجة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (matchCount > 0) ShamEmerald else ShamSilverMuted
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = replaceQuery,
+                                    onValueChange = { replaceQuery = it },
+                                    label = { Text("استبدال بـ") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("studio_replace_input")
+                                )
+                                Button(
+                                    onClick = {
+                                        if (findQuery.isNotBlank() && matchCount > 0) {
+                                            val updated = editorDraft.replace(findQuery, replaceQuery, ignoreCase = true)
+                                            onEditorDraftChange(updated)
+                                        }
+                                    },
+                                    enabled = findQuery.isNotBlank() && matchCount > 0,
+                                    modifier = Modifier.testTag("studio_replace_all_btn")
+                                ) {
+                                    Text("استبدال الكل")
+                                }
+                            }
+                        }
+                    }
+
+                    val snippets = remember(codeLang) { CodeDiagnosticsAndDiff.autocompleteSnippets(codeLang) }
+                    if (snippets.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("studio_snippets_bar")
+                        ) {
+                            snippets.forEach { snip ->
+                                Surface(
+                                    color = ShamSurfaceElevated,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.clickable { onEditorDraftChange(editorDraft + snip.insertText) }
+                                ) {
+                                    Text(
+                                        text = "+ ${snip.label}",
+                                        style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp),
+                                        color = ShamEmerald,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 240.dp, max = 420.dp)
-                            .testTag("studio_code_editor")
-                    )
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ShamObsidian)
+                    ) {
+                        // Line numbers gutter
+                        Text(
+                            text = remember(lineCount) { (1..lineCount).joinToString("\n") },
+                            style = TextStyle(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = ShamSilverMuted.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier
+                                .padding(start = 8.dp, end = 6.dp, top = 16.dp, bottom = 16.dp)
+                                .testTag("studio_editor_line_numbers")
+                        )
+                        OutlinedTextField(
+                            value = editorDraft,
+                            onValueChange = onEditorDraftChange,
+                            visualTransformation = highlightTransform,
+                            textStyle = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 12.sp, lineHeight = 18.sp, color = ShamSilverBright),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("studio_code_editor")
+                        )
+                    }
                 }
             }
         }
@@ -465,6 +772,12 @@ fun StudioFilesAndSnapshotsPane(
                             Column(Modifier.weight(1f)) {
                                 Text(rev.label, style = MaterialTheme.typography.titleSmall, color = ShamSilverBright)
                                 Text(rev.summary, style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(
+                                onClick = { diffRevision = rev },
+                                modifier = Modifier.testTag("studio_diff_revision_${rev.id}")
+                            ) {
+                                Icon(Icons.Outlined.CompareArrows, contentDescription = "مقارنة التغييرات", tint = ShamBlue)
                             }
                             OutlinedButton(onClick = { confirmRestoreRevId = rev.id }) {
                                 Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -554,4 +867,102 @@ fun StudioFilesAndSnapshotsPane(
             }
         )
     }
+
+    diffRevision?.let { rev ->
+        val currentMap = remember(project.files) { project.files.associate { it.path to it.content } }
+        StudioDiffViewerDialog(
+            title = "مقارنة مع: ${rev.label}",
+            beforeFiles = rev.filesSnapshot,
+            afterFiles = currentMap,
+            onDismiss = { diffRevision = null }
+        )
+    }
+}
+
+@Composable
+fun StudioDiffViewerDialog(
+    title: String,
+    beforeFiles: Map<String, String>,
+    afterFiles: Map<String, String>,
+    onDismiss: () -> Unit
+) {
+    val changedPaths = remember(beforeFiles, afterFiles) {
+        (beforeFiles.keys + afterFiles.keys)
+            .sorted()
+            .filter { beforeFiles[it].orEmpty() != afterFiles[it].orEmpty() }
+    }
+    var selectedPath by remember(changedPaths) { mutableStateOf(changedPaths.firstOrNull()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .testTag("studio_diff_dialog"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (changedPaths.isEmpty()) {
+                    Text("لا توجد فروقات بين النسختين.", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        changedPaths.forEach { path ->
+                            FilterChip(
+                                selected = selectedPath == path,
+                                onClick = { selectedPath = path },
+                                label = { Text(path.substringAfterLast('/'), fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    val target = selectedPath ?: changedPaths.first()
+                    val diffLines = remember(target, beforeFiles, afterFiles) {
+                        CodeDiagnosticsAndDiff.computeUnifiedDiff(
+                            beforeFiles[target].orEmpty(),
+                            afterFiles[target].orEmpty()
+                        ).filter { it.type != DiffLineType.SAME }.take(140)
+                    }
+                    Text(
+                        text = target,
+                        style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp),
+                        color = ShamBlue
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ShamObsidian)
+                            .verticalScroll(rememberScrollState())
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        diffLines.forEach { dl ->
+                            val (prefix, bg, fg) = when (dl.type) {
+                                DiffLineType.ADDED -> Triple("+", ShamEmerald.copy(alpha = 0.16f), ShamEmerald)
+                                DiffLineType.REMOVED -> Triple("-", ShamError.copy(alpha = 0.16f), ShamError)
+                                DiffLineType.SAME -> Triple(" ", Color.Transparent, ShamSilverMuted)
+                            }
+                            Text(
+                                text = "$prefix ${dl.text}",
+                                style = TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = 11.sp),
+                                color = fg,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(bg)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("إغلاق") } }
+    )
 }

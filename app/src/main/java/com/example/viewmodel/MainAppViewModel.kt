@@ -1,10 +1,13 @@
 package com.example.viewmodel
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiStreamEvent
+import com.example.ai.DeviceHardwareStatus
+import com.example.ai.LocalModelPack
 import com.example.ai.ShamCommandPlan
 import com.example.ai.ShamModelTier
 import com.example.data.local.AuditLogEntity
@@ -14,8 +17,6 @@ import com.example.data.local.ShamSettingsState
 import com.example.data.remote.WebSearchResult
 import com.example.di.ShamContainer
 import com.example.ui.theme.ArabicFontOption
-import com.example.utils.GuestRateCheckResult
-import com.example.utils.GuestSessionPolicy
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -55,14 +56,12 @@ class MainAppViewModel(
     private val aiRepo = container.aiRepository
     private val syncRepo get() = container.firestoreSyncRepository
 
-    val isGuestMode: Boolean get() = currentUserId == null
+    val isGuestMode: Boolean get() = false
 
     val settings: StateFlow<ShamSettingsState> = settingsStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ShamSettingsState())
 
-    val guestRemainingMessages: StateFlow<Int> = settings
-        .map { (GuestSessionPolicy.MAX_MESSAGES_PER_SESSION - it.guestSessionMessageCount).coerceAtLeast(0) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), GuestSessionPolicy.MAX_MESSAGES_PER_SESSION)
+    val guestRemainingMessages: StateFlow<Int> = MutableStateFlow(Int.MAX_VALUE)
 
     private val _guestSessionId = MutableStateFlow<String?>(null)
 
@@ -79,22 +78,12 @@ class MainAppViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val conversations: StateFlow<List<ConversationEntity>> = combine(
-        _searchQuery,
-        _guestSessionId
-    ) { q, gid -> q to gid }
-        .flatMapLatest { (q, gid) ->
-            val scopeKey = if (currentUserId != null) {
-                "uid:$currentUserId"
+    val conversations: StateFlow<List<ConversationEntity>> = _searchQuery
+        .flatMapLatest { q ->
+            if (q.isBlank()) {
+                dao.observeConversations()
             } else {
-                gid?.let { "guest:$it" }
-            }
-            if (scopeKey == null) {
-                flowOf(emptyList())
-            } else if (q.isBlank()) {
-                dao.observeConversationsForScope(scopeKey)
-            } else {
-                dao.searchConversationsForScope(scopeKey, q)
+                dao.searchConversations(q)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -155,9 +144,21 @@ class MainAppViewModel(
     private val _syncMessage = MutableStateFlow<String?>(null)
     val syncMessage: StateFlow<String?> = _syncMessage.asStateFlow()
 
+    val localModelPacks: StateFlow<List<LocalModelPack>> = container.localModelManager.packs
+    val activeLocalPackId: StateFlow<String> = container.localModelManager.activePackId
+    private val _localModelStatus = MutableStateFlow<String?>(null)
+    val localModelStatus: StateFlow<String?> = _localModelStatus.asStateFlow()
+
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+    private val _backupStatus = MutableStateFlow<String?>(null)
+    val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
+
     private var streamJob: Job? = null
 
     val deviceOfflineCapability = container.localOfflineEngine.inspectDeviceCapability()
+    fun inspectHardware(): DeviceHardwareStatus = container.localModelManager.inspectHardware()
 
     init {
         viewModelScope.launch {
@@ -165,8 +166,40 @@ class MainAppViewModel(
             _guestSessionId.value = gid
             if (currentUserId != null) {
                 dao.claimLegacyConversationsForUser("uid:$currentUserId")
-                _pendingGuestMigrationCount.value = dao.countConversationsForScope("guest:$gid")
             }
+        }
+    }
+
+    fun installOrUpdateLocalPack(packId: String) {
+        viewModelScope.launch {
+            container.localModelManager.installOrUpdatePack(packId)
+                .onSuccess { pack ->
+                    _localModelStatus.value = "تم تثبيت وتحديث «${pack.nameAr}» (${pack.sizeBytes / 1024} KB)"
+                }
+                .onFailure { err ->
+                    _localModelStatus.value = err.localizedMessage ?: "تعذر تثبيت الحزمة المحلية."
+                }
+        }
+    }
+
+    fun deleteLocalPack(packId: String) {
+        viewModelScope.launch {
+            container.localModelManager.deletePack(packId)
+                .onSuccess { _localModelStatus.value = "تم حذف الحزمة المحلية وتوفير المساحة." }
+                .onFailure { _localModelStatus.value = it.localizedMessage }
+        }
+    }
+
+    fun selectLocalPack(packId: String) {
+        viewModelScope.launch {
+            container.localModelManager.selectActivePack(packId)
+            _localModelStatus.value = "تم تفعيل الحزمة المحلية المختارة."
+        }
+    }
+
+    fun setPreferOfflineLocalMode(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.setPreferOfflineLocalMode(enabled)
         }
     }
 
@@ -177,23 +210,14 @@ class MainAppViewModel(
         _guestLockPrompt.value = null
     }
 
-    fun promptGuestFeatureLock(featureArabicName: String) {
-        if (currentUserId != null) return
-        _guestLockPrompt.value = "ميزة «$featureArabicName» متاحة فقط بعد تسجيل الدخول بحساب Google."
+    fun promptGuestFeatureLock(@Suppress("UNUSED_PARAMETER") featureArabicName: String) {
+        // Guest mode is removed; all features are unlocked without login.
     }
 
-    private fun requireSignedInOrLock(featureArabicName: String): Boolean {
-        if (currentUserId != null) return true
-        promptGuestFeatureLock(featureArabicName)
-        return false
-    }
+    private fun requireSignedInOrLock(@Suppress("UNUSED_PARAMETER") featureArabicName: String): Boolean = true
 
     private suspend fun activeScopeKey(): String {
-        if (currentUserId != null) return "uid:$currentUserId"
-        val gid = _guestSessionId.value ?: settingsStore.ensureGuestSessionId().also {
-            _guestSessionId.value = it
-        }
-        return "guest:$gid"
+        return currentUserId?.let { "uid:$it" } ?: "local"
     }
 
     private fun currentDraftKey(): String = _activeConversationId.value ?: "__new__"
@@ -204,10 +228,6 @@ class MainAppViewModel(
     }
 
     fun setForceWebSearch(enabled: Boolean) {
-        if (enabled && !requireSignedInOrLock("البحث المباشر في الويب")) {
-            _forceWebSearch.value = false
-            return
-        }
         _forceWebSearch.value = enabled
     }
 
@@ -257,32 +277,9 @@ class MainAppViewModel(
     }
 
     private suspend fun checkGuestSendPermitted(
-        hasAttachments: Boolean,
-        forceWebSearch: Boolean
-    ): Boolean {
-        if (currentUserId != null) return true
-        if (hasAttachments || forceWebSearch) {
-            clearAttachments()
-            _forceWebSearch.value = false
-            promptGuestFeatureLock(
-                if (hasAttachments) "إرفاق الصور والملفات" else "البحث المباشر في الويب"
-            )
-            return false
-        }
-        val currentSettings = settingsStore.settingsFlow.first()
-        val now = System.currentTimeMillis()
-        val timestamps = GuestSessionPolicy.parseTimestampsCsv(currentSettings.guestMessageTimestampsCsv)
-        return when (val check = GuestSessionPolicy.evaluate(now, timestamps, currentSettings.guestSessionMessageCount)) {
-            is GuestRateCheckResult.Allowed -> {
-                _guestLimitNotice.value = null
-                true
-            }
-            is GuestRateCheckResult.RateLimited -> {
-                _guestLimitNotice.value = check.message
-                false
-            }
-        }
-    }
+        @Suppress("UNUSED_PARAMETER") hasAttachments: Boolean,
+        @Suppress("UNUSED_PARAMETER") forceWebSearch: Boolean
+    ): Boolean = true
 
     fun sendMessage(
         rawText: String,
@@ -298,18 +295,9 @@ class MainAppViewModel(
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
             try {
-                if (!checkGuestSendPermitted(hasAttachments, forceWebSearch)) {
-                    _chatSendState.value = ChatSendState.Idle
-                    return@launch
-                }
-
                 val previousDraftKey = currentDraftKey()
                 _composerText.value = ""
                 draftsByConversation.remove(previousDraftKey)
-
-                if (currentUserId == null) {
-                    settingsStore.recordGuestTextMessageSent(System.currentTimeMillis())
-                }
 
                 val scopeKey = activeScopeKey()
                 val tier = ShamModelTier.fromKey(settingsStore.settingsFlow.first().selectedModelKey)
@@ -321,14 +309,10 @@ class MainAppViewModel(
                 val existingMessages = dao.getMessagesOnce(convId)
                 val historyPairs = existingMessages.map { it.role to it.content }
 
-                val attachSummary = if (currentUserId != null) {
-                    buildList {
-                        if (_pendingBitmaps.value.isNotEmpty()) add("${_pendingBitmaps.value.size} صورة/إطار")
-                        _pendingDocName.value?.let { add("ملف: $it") }
-                    }.joinToString(" • ").takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
+                val attachSummary = buildList {
+                    if (_pendingBitmaps.value.isNotEmpty()) add("${_pendingBitmaps.value.size} صورة/إطار")
+                    _pendingDocName.value?.let { add("ملف: $it") }
+                }.joinToString(" • ").takeIf { it.isNotBlank() }
 
                 val existingConv = dao.getConversationOnce(convId)
                 val convTitle = if (existingMessages.isEmpty()) {
@@ -362,8 +346,8 @@ class MainAppViewModel(
                 // Parent ConversationEntity MUST be saved before child MessageEntity (ForeignKey)
                 dao.saveMessageWithConversation(convBeforeAi, userMsg)
 
-                val bitmapsSnapshot = if (currentUserId != null) _pendingBitmaps.value else emptyList()
-                val docTextSnapshot = if (currentUserId != null) pendingDocText else null
+                val bitmapsSnapshot = _pendingBitmaps.value
+                val docTextSnapshot = pendingDocText
                 clearAttachments()
 
                 streamReplyIntoConversation(
@@ -376,7 +360,7 @@ class MainAppViewModel(
                     userPrompt = userMsg.content,
                     attachedBitmaps = bitmapsSnapshot,
                     attachedDocumentText = docTextSnapshot,
-                    forceWebSearch = if (currentUserId != null) forceWebSearch else false
+                    forceWebSearch = forceWebSearch
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -385,7 +369,7 @@ class MainAppViewModel(
                 _chatSendState.value = ChatSendState.Error(
                     message = e.localizedMessage ?: "تعذر إرسال الرسالة. يرجى المحاولة مرة أخرى.",
                     failedPrompt = effectiveText,
-                    forceWebSearch = if (currentUserId != null) forceWebSearch else false
+                    forceWebSearch = forceWebSearch
                 )
             }
         }
@@ -395,7 +379,7 @@ class MainAppViewModel(
         if (isSendingBusy()) return
         val errState = _chatSendState.value as? ChatSendState.Error
         val convId = _activeConversationId.value
-        val allowedWebSearch = if (currentUserId != null) (errState?.forceWebSearch ?: false) else false
+        val allowedWebSearch = errState?.forceWebSearch ?: false
         if (convId == null) {
             errState?.failedPrompt?.let { sendMessage(it, allowedWebSearch) }
             return
@@ -405,22 +389,6 @@ class MainAppViewModel(
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
             try {
-                if (currentUserId == null) {
-                    val currentSettings = settingsStore.settingsFlow.first()
-                    val timestamps = GuestSessionPolicy.parseTimestampsCsv(currentSettings.guestMessageTimestampsCsv)
-                    val check = GuestSessionPolicy.evaluate(
-                        System.currentTimeMillis(),
-                        timestamps,
-                        currentSettings.guestSessionMessageCount
-                    )
-                    if (check is GuestRateCheckResult.RateLimited) {
-                        _guestLimitNotice.value = check.message
-                        _chatSendState.value = ChatSendState.Idle
-                        return@launch
-                    }
-                    settingsStore.recordGuestTextMessageSent(System.currentTimeMillis())
-                }
-
                 val scopeKey = activeScopeKey()
                 val msgs = dao.getMessagesOnce(convId)
                 val lastUser = msgs.lastOrNull { it.role == "user" }
@@ -478,13 +446,15 @@ class MainAppViewModel(
         attachedDocumentText: String?,
         forceWebSearch: Boolean
     ) {
+        val preferLocal = settingsStore.settingsFlow.first().preferOfflineLocalMode
         aiRepo.streamChatReply(
             tier = tier,
             historyPairs = historyPairs,
             userMessage = userPrompt,
             attachedBitmaps = attachedBitmaps,
             attachedDocumentText = attachedDocumentText,
-            forceWebSearch = forceWebSearch
+            forceWebSearch = forceWebSearch,
+            forceLocalOnly = preferLocal
         ).collect { event ->
             when (event) {
                 is AiStreamEvent.Loading -> _chatSendState.value = ChatSendState.Loading
@@ -492,7 +462,7 @@ class MainAppViewModel(
                 is AiStreamEvent.Chunk -> _chatSendState.value = ChatSendState.Streaming(event.accumulatedText, event.sources)
                 is AiStreamEvent.Completed -> {
                     val sourcesSummary = event.sources.takeIf { it.isNotEmpty() }?.joinToString("\n") {
-                        "${it.title} | ${it.url}"
+                        "${it.credibilityTier.arabicBadge} | ${it.title} | ${it.url}"
                     }
                     val replyMsg = MessageEntity(
                         id = UUID.randomUUID().toString(),
@@ -711,8 +681,52 @@ class MainAppViewModel(
     fun setModelTier(tier: ShamModelTier) {
         viewModelScope.launch {
             settingsStore.setSelectedModel(tier.key)
+            settingsStore.setPreferOfflineLocalMode(false)
             syncSettingsIfSignedIn()
         }
+    }
+
+    fun exportLocalBackup(uri: Uri) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatus.value = "جارٍ إنشاء النسخة الاحتياطية…"
+            try {
+                val scopeKey = currentUserId?.let { "uid:$it" }
+                container.localBackupManager.exportBackupToUri(uri, scopeKey)
+                    .onSuccess { summary ->
+                        _backupStatus.value = summary.toArabicSummary()
+                        logAudit("privacy", "تصدير نسخة احتياطية محلية", summary.toArabicSummary())
+                    }
+                    .onFailure { err ->
+                        _backupStatus.value = "فشل التصدير: ${err.localizedMessage ?: "خطأ غير متوقع"}"
+                    }
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun importLocalBackup(uri: Uri) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatus.value = "جارٍ استعادة النسخة الاحتياطية…"
+            try {
+                container.localBackupManager.importBackupFromUri(uri)
+                    .onSuccess { summary ->
+                        _backupStatus.value = summary.toArabicSummary()
+                        logAudit("privacy", "استعادة نسخة احتياطية محلية", summary.toArabicSummary())
+                    }
+                    .onFailure { err ->
+                        _backupStatus.value = "فشلت الاستعادة: ${err.localizedMessage ?: "ملف غير صالح"}"
+                    }
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun clearBackupStatus() {
+        _backupStatus.value = null
     }
 
     fun setMerchantMode(enabled: Boolean) {
@@ -890,13 +904,7 @@ class MainAppViewModel(
 
     fun wipeAllLocalData() {
         viewModelScope.launch {
-            if (currentUserId == null) {
-                val oldGid = _guestSessionId.value ?: settingsStore.ensureGuestSessionId()
-                dao.deleteConversationsByScope("guest:$oldGid")
-                _guestSessionId.value = settingsStore.resetAndRotateGuestSession()
-            } else {
-                dao.wipeConversations()
-            }
+            dao.wipeConversations()
             dao.wipeNotes()
             dao.wipeReminders()
             dao.wipeExpenses()

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ import com.example.viewmodel.ToolsWorkspaceViewModel
 @Composable
 fun FilesManagerScreen(
     viewModel: ToolsWorkspaceViewModel,
+    onOpenReport: (targetType: String, targetId: String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -97,6 +99,12 @@ fun FilesManagerScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("files_back_button")) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع", tint = ShamSilverBright)
             }
+            com.example.ui.components.ShamUnifiedIcon(
+                icon = Icons.Outlined.FolderOpen,
+                contentDescription = "إدارة الملفات والمستندات",
+                boxSize = 34.dp
+            )
+            Spacer(Modifier.width(10.dp))
             Text("إدارة الملفات والمستندات", style = MaterialTheme.typography.titleLarge, color = ShamSilverBright)
         }
 
@@ -132,15 +140,23 @@ fun FilesManagerScreen(
                             Text(parsed.fileName, style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
                             Text("النوع: ${parsed.extension.uppercase()}", style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
                         }
-                        Button(
-                            onClick = { viewModel.summarizeOpenedDocument() },
-                            enabled = !isBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = ShamBlue),
-                            modifier = Modifier.testTag("files_summarize_button")
-                        ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("تلخيص AI")
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = { viewModel.summarizeOpenedDocument() },
+                                enabled = !isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = ShamBlue),
+                                modifier = Modifier.testTag("files_summarize_button")
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("تلخيص AI")
+                            }
+                            IconButton(
+                                onClick = { onOpenReport("media", "file_${parsed.fileName.take(60)}") },
+                                modifier = Modifier.testTag("files_report_button")
+                            ) {
+                                Icon(Icons.Outlined.Flag, contentDescription = "إبلاغ عن الملف", tint = com.example.ui.theme.ShamWarning)
+                            }
                         }
                     }
 

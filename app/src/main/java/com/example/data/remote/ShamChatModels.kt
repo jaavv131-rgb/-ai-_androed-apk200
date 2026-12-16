@@ -93,7 +93,7 @@ data class ShamChatMessageDto(
     val chatId: String = "",
     val senderId: String = "",
     val senderName: String = "",
-    val messageType: String = "text", // text | image | video_preview | file
+    val messageType: String = "text", // text | image | video_preview | file | location
     val text: String = "",
     val mediaData: String? = null,
     val mediaName: String? = null,

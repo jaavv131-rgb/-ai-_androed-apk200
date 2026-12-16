@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ScreenShare
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Build
@@ -28,7 +29,9 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
@@ -73,6 +76,7 @@ data class AgentFeatureItem(
 @Composable
 fun AgentsHubScreen(
     viewModel: MainAppViewModel,
+    isAdmin: Boolean = false,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -83,13 +87,15 @@ fun AgentsHubScreen(
 
     BackHandler(onBack = onBack)
 
-    val agentsList = remember(settings.merchantModeEnabled) {
+    val agentsList = remember(settings.merchantModeEnabled, isAdmin) {
         buildList {
             add(AgentFeatureItem("sham_command", "Sham Command", "تخطيط وتنفيذ المهام متعددة الخطوات", Icons.Outlined.Terminal, "agent_command", true))
             add(AgentFeatureItem("voice", "المحادثة الصوتية", "تحدث مباشرة باللهجة السورية والعربية", Icons.Outlined.Mic, "agent_voice", true))
             add(AgentFeatureItem("browser_search", "البحث الذكي", "بحث ويب مباشر مع ذكر المصادر", Icons.Outlined.Search, "agent_search", true))
             add(AgentFeatureItem("browser", "المتصفح الذكي", "تصفح المواقع وتلخيص صفحاتها", Icons.Outlined.Public, "agent_browser", true))
+            add(AgentFeatureItem("maps", "خرائط شام والملاحة", "بحث الأماكن، المسارات، ومشاركة المواقع", Icons.Outlined.Map, "agent_maps", false))
             add(AgentFeatureItem("media_studio", "الصور والفيديو", "توليد وتعديل الصور واستوديو الوسائط", Icons.Outlined.PhotoLibrary, "agent_media", true))
+            add(AgentFeatureItem("video_editor", "محرر الفيديو والمونتاج", "خط زمني متعدد، مؤثرات، مونتاج AI، وتصدير MP4", Icons.Outlined.MovieCreation, "agent_video_editor", true))
             add(AgentFeatureItem("vision", "مشاركة الشاشة", "تحليل محتوى الشاشة وشرح الخطوات", Icons.AutoMirrored.Outlined.ScreenShare, "agent_vision", true))
             add(AgentFeatureItem("coding_lab", "استوديو البرمجة", "بناء التطبيقات والمواقع بالمحادثة والمعاينة الحية وAPK", Icons.Outlined.Code, "agent_coding", true))
             add(AgentFeatureItem("files", "إدارة الملفات", "قراءة وتحليل المستندات وملفات PDF", Icons.Outlined.FolderOpen, "agent_files", true))
@@ -99,6 +105,9 @@ fun AgentsHubScreen(
             add(AgentFeatureItem("social_hub", "Sham Social Manager", "إدارة وربط 10 منصات اجتماعية وبريدية", Icons.Outlined.Hub, "agent_social", true))
             if (settings.merchantModeEnabled) {
                 add(AgentFeatureItem("merchant", "وضع التجار", "المبيعات والفواتير والمخزون والديون", Icons.Outlined.Storefront, "agent_merchant", true))
+            }
+            if (isAdmin) {
+                add(AgentFeatureItem("admin_panel", "لوحة الإدارة والمشرفين", "إدارة البلاغات والتذاكر والمستخدمين والإعلانات", Icons.Outlined.AdminPanelSettings, "agent_admin", true))
             }
             add(AgentFeatureItem("library", "المكتبة", "استعراض والبحث في المحادثات المحفوظة", Icons.Outlined.BookmarkBorder, "agent_library", false))
             add(AgentFeatureItem("support_center", "الدعم والبلاغات", "تذاكر الدعم، واتساب، QR، وإرسال البلاغات", Icons.Outlined.SupportAgent, "agent_support", true))
@@ -166,13 +175,9 @@ fun AgentsHubScreen(
                                 color = ShamSilverBright
                             )
                             Text(
-                                text = if (isGuest) {
-                                    "سجّل الدخول بحساب Google لفتح جميع الوكلاء والأدوات المتقدمة."
-                                } else {
-                                    "جميع الأدوات الذكية في مكان واحد لتبقى شاشة المحادثة هادئة ونظيفة."
-                                },
+                                text = "جميع الأدوات الذكية متاحة بالكامل في مكان واحد دون الحاجة لتسجيل الدخول.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isGuest) ShamWarning else ShamSilverMuted
+                                color = ShamSilverMuted
                             )
                         }
                     }
@@ -180,7 +185,6 @@ fun AgentsHubScreen(
             }
 
             items(agentsList, key = { it.route }) { item ->
-                val locked = isGuest && item.requiresSignIn
                 ShamGlassCard(
                     modifier = Modifier
                         .clickable { onNavigate(item.route) }
@@ -200,16 +204,8 @@ fun AgentsHubScreen(
                                 icon = item.icon,
                                 contentDescription = item.title,
                                 boxSize = 42.dp,
-                                iconTint = if (locked) ShamSilverMuted else ShamEmerald
+                                iconTint = ShamEmerald
                             )
-                            if (locked) {
-                                Icon(
-                                    Icons.Outlined.Lock,
-                                    contentDescription = "يتطلب تسجيل الدخول بحساب Google",
-                                    tint = ShamWarning,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
                         }
                         Text(
                             text = item.title,

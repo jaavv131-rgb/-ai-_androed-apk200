@@ -66,6 +66,12 @@ data class ShamCommandPlan(
     val steps: List<ShamCommandStep>
 )
 
+data class AutoCaptionSegment(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 enum class ShamImageAspectRatio(
     val key: String,
     val label: String,
@@ -96,7 +102,7 @@ class ShamAiRepository(
     private val webSearchService: WebSearchService,
     private val localOfflineEngine: LocalOfflineEngine
 ) : AiProviderAdapter {
-    override val providerName: String = "Firebase AI Logic (Gemini Cloud)"
+    override val providerName: String = "Sham AI (محلي وسحابي مستقل)"
     override val isCloudProvider: Boolean = true
 
     private fun baseSystemInstruction(tier: ShamModelTier): Content = content {
@@ -180,6 +186,44 @@ class ShamAiRepository(
         )
     }
 
+    private val captionsSchema = Schema.obj(
+        properties = mapOf(
+            "segments" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "text" to Schema.string("Short natural caption phrase"),
+                        "startMs" to Schema.integer("Segment start timestamp in milliseconds"),
+                        "endMs" to Schema.integer("Segment end timestamp in milliseconds")
+                    )
+                ),
+                description = "Time-aligned subtitle segments"
+            )
+        )
+    )
+
+    private fun captionsConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = captionsSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryCaptionsModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = captionsConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackCaptionsModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = captionsConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
@@ -240,13 +284,18 @@ class ShamAiRepository(
         userMessage: String,
         attachedBitmaps: List<Bitmap> = emptyList(),
         attachedDocumentText: String? = null,
-        forceWebSearch: Boolean = false
+        forceWebSearch: Boolean = false,
+        forceLocalOnly: Boolean = false
     ): Flow<AiStreamEvent> = flow {
         emit(AiStreamEvent.Loading)
 
         val safeUserMessage = userMessage.trim().take(30_000)
-        if (!webSearchService.isOnline()) {
-            val offlineReply = localOfflineEngine.respondOffline(safeUserMessage)
+        if (forceLocalOnly || !webSearchService.isOnline()) {
+            val offlineReply = localOfflineEngine.respondOffline(
+                prompt = safeUserMessage,
+                historyPairs = historyPairs,
+                attachedDocumentText = attachedDocumentText
+            )
             emit(AiStreamEvent.Completed(offlineReply, emptyList(), usedOffline = true))
             return@flow
         }
@@ -255,7 +304,7 @@ class ShamAiRepository(
         val needsSearch = forceWebSearch || webSearchService.shouldSearchInternet(safeUserMessage)
         if (needsSearch) {
             emit(AiStreamEvent.SearchingWeb(safeUserMessage))
-            webSearchService.searchWeb(safeUserMessage, limit = 5).onSuccess {
+            webSearchService.searchWeb(safeUserMessage, limit = 6).onSuccess {
                 searchSources = it
             }
         }
@@ -267,9 +316,10 @@ class ShamAiRepository(
                 append(attachedDocumentText.take(10_000))
             }
             if (searchSources.isNotEmpty()) {
-                append("\n\n[نتائج بحث مباشرة من الإنترنت للاستناد إليها مع ذكر المصادر]:\n")
+                append("\n\n[نتائج بحث موثوقة ومرتبة حسب الموثوقية من الإنترنت للاستناد إليها — اعرض روابط المصادر وتاريخها عند توفره ووضّح أي تعارض]:\n")
                 searchSources.forEachIndexed { idx, res ->
-                    append("${idx + 1}. ${res.title} (${res.url})\n   ${res.snippet}\n")
+                    val datePart = res.publishedDate?.let { " | التاريخ: $it" }.orEmpty()
+                    append("${idx + 1}. [${res.credibilityTier.arabicBadge}$datePart] ${res.title} (${res.url})\n   ${res.snippet}\n")
                 }
             }
         }
@@ -320,10 +370,15 @@ class ShamAiRepository(
     suspend fun generateSingleShot(
         tier: ShamModelTier,
         prompt: String,
-        bitmaps: List<Bitmap> = emptyList()
+        bitmaps: List<Bitmap> = emptyList(),
+        allowOfflineFallback: Boolean = true
     ): Result<String> {
         if (!webSearchService.isOnline()) {
-            return Result.success(localOfflineEngine.respondOffline(prompt))
+            return if (allowOfflineFallback) {
+                Result.success(localOfflineEngine.respondOffline(prompt))
+            } else {
+                Result.failure(IllegalStateException("لا يوجد اتصال بالإنترنت حالياً."))
+            }
         }
         val primary = buildTextModel(tier.primaryModelId, tier.primaryThinkingLevel, tier.maxTokens, tier)
         val fallback = buildTextModel(tier.fallbackModelId, tier.fallbackThinkingLevel, tier.maxTokens, tier)
@@ -409,6 +464,65 @@ class ShamAiRepository(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Image generation failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transcribeMediaForCaptions(
+        mediaBytes: ByteArray,
+        mimeType: String,
+        languageHint: String = "ar"
+    ): Result<List<AutoCaptionSegment>> {
+        if (!webSearchService.isOnline()) {
+            return Result.failure(IllegalStateException("توليد الترجمة التلقائية من الصوت/الفيديو يتطلب اتصالاً بالإنترنت."))
+        }
+        if (mediaBytes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("ملف الوسائط فارغ."))
+        }
+        if (mediaBytes.size > 18 * 1024 * 1024) {
+            return Result.failure(IllegalArgumentException("حجم الملف أكبر من 18 ميغابايت."))
+        }
+        val langName = if (languageHint.startsWith("en", ignoreCase = true)) "English" else "Arabic"
+        return try {
+            val rawJson = runWithFallback(primaryCaptionsModel, fallbackCaptionsModel) { model ->
+                val req = content("user") {
+                    inlineData(mediaBytes, mimeType)
+                    text(
+                        "Transcribe the spoken audio accurately in $langName (or keep the original spoken language if different). " +
+                            "Return concise, readable subtitle segments (max 8-10 words each) with realistic startMs and endMs timestamps in milliseconds."
+                    )
+                }
+                val buf = StringBuilder()
+                model.generateContentStream(req).collect { chunk ->
+                    buf.append(chunk.text.orEmpty())
+                }
+                buf.toString()
+            }
+            val obj = JSONObject(rawJson)
+            val arr = obj.optJSONArray("segments")
+            val segments = buildList {
+                if (arr != null) {
+                    var cursor = 0L
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val txt = item.optString("text").trim()
+                        if (txt.isEmpty()) continue
+                        val sMs = item.optLong("startMs", cursor).coerceAtLeast(0L)
+                        val eMs = item.optLong("endMs", sMs + 2200L).coerceAtLeast(sMs + 500L)
+                        add(AutoCaptionSegment(text = txt, startMs = sMs, endMs = eMs))
+                        cursor = eMs
+                    }
+                }
+            }
+            if (segments.isEmpty()) {
+                Result.failure(IllegalStateException("لم يتم العثور على كلام واضح قابل للتفريغ في الملف."))
+            } else {
+                Result.success(segments)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "transcribeMediaForCaptions failed", e)
             Result.failure(e)
         }
     }

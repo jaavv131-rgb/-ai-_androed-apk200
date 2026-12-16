@@ -161,7 +161,7 @@ class MultiAuthRobolectricTest {
     }
 
     @Test
-    fun `ProfileScreen displays guest session delete button and AccountInfo navigation`() {
+    fun `ProfileScreen renders without guest delete button and opens AccountInfo when signed out`() {
         val container = ShamContainer(context)
         val mainVm = MainAppViewModel(container, currentUserId = null)
         var openedAccountInfo = false
@@ -179,7 +179,7 @@ class MultiAuthRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("profile_delete_guest_session_btn").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("profile_delete_guest_session_btn").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("profile_open_account_info").performClick()
         assertTrue(openedAccountInfo)
     }

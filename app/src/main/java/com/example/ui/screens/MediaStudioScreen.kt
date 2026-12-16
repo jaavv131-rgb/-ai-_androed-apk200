@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RotateRight
@@ -74,6 +75,8 @@ import com.example.viewmodel.ToolsWorkspaceViewModel
 @Composable
 fun MediaStudioScreen(
     viewModel: ToolsWorkspaceViewModel,
+    onOpenVideoEditor: () -> Unit = {},
+    onOpenReport: (targetType: String, targetId: String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -117,6 +120,12 @@ fun MediaStudioScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("media_back_button")) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "رجوع", tint = ShamSilverBright)
             }
+            com.example.ui.components.ShamUnifiedIcon(
+                icon = Icons.Outlined.PhotoLibrary,
+                contentDescription = "استوديو الصور والفيديو",
+                boxSize = 34.dp
+            )
+            Spacer(Modifier.width(10.dp))
             Text("استوديو الصور والفيديو", style = MaterialTheme.typography.titleLarge, color = ShamSilverBright)
         }
 
@@ -253,11 +262,39 @@ fun MediaStudioScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text("ضغط ومشاركة")
                             }
+                            OutlinedButton(
+                                onClick = { onOpenReport("media", "studio_image_${aiPrompt.take(40).ifBlank { "item" }}") },
+                                modifier = Modifier.testTag("media_report_button")
+                            ) {
+                                Icon(Icons.Outlined.Flag, contentDescription = null, tint = ShamWarning, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("إبلاغ", color = ShamWarning)
+                            }
                         }
                     }
                 }
             }
         } else {
+            ShamGlassCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("محرر الفيديو المتكامل (خط زمني + مؤثرات + مونتاج AI)", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
+                    Text(
+                        "حرر مقاطعك والصور على خط زمني متعدد المسارات مع انتقالات وفلاتر ومؤثرات صوتية، أو أنشئ مونتاجاً تلقائياً بالذكاء الاصطناعي وصدّر فيديو H.264 MP4.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShamSilverBright
+                    )
+                    Button(
+                        onClick = onOpenVideoEditor,
+                        colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                        modifier = Modifier.fillMaxWidth().testTag("open_full_video_editor_btn")
+                    ) {
+                        Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("فتح محرر الفيديو الاحترافي")
+                    }
+                }
+            }
+
             ShamGlassCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("لوحة مشاهد فيديو مصوّرة بالذكاء (Storyboard)", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)

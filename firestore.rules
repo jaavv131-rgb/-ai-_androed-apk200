@@ -14,6 +14,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBanned() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/banned_users/$(request.auth.uid));
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -172,7 +184,7 @@ service cloud.firestore {
       return data.chatId is string && data.chatId == chatId &&
              data.senderId is string && data.senderId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
-             data.messageType is string && data.messageType in ['text', 'image', 'video_preview', 'file'] &&
+             data.messageType is string && data.messageType in ['text', 'image', 'video_preview', 'file', 'location'] &&
              data.text is string && data.text.size() <= 8000 &&
              (!('mediaData' in data) || (data.mediaData is string && data.mediaData.size() <= 460000)) &&
              (!('mediaName' in data) || (data.mediaName is string && data.mediaName.size() <= 160)) &&
@@ -204,10 +216,10 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // --- Users Private Subtree (Owner-only) ---
+    // --- Users Private Subtree (Owner-only + Admin read) ---
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin() && request.query.limit <= 100;
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -390,13 +402,15 @@ service cloud.firestore {
     // --- PII-Free Sham Chat Directory & Privacy ---
     match /chat_directory/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && request.query.limit <= 20;
+      allow list: if isSignedIn() && ((isAdmin() && request.query.limit <= 100) || request.query.limit <= 20);
 
       allow create: if isOwner(userId) &&
+                       !isBanned() &&
                        isValidId(userId) &&
                        isValidChatDirectory(incoming(), userId);
 
       allow update: if isOwner(userId) &&
+                       !isBanned() &&
                        isValidId(userId) &&
                        isValidChatDirectory(incoming(), userId) &&
                        incoming().userId == existing().userId;
@@ -425,6 +439,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn() && request.auth.uid in existing().participantIds;
 
       allow create: if isSignedIn() &&
+                       !isBanned() &&
                        isValidId(chatId) &&
                        request.auth.uid in incoming().participantIds &&
                        request.auth.uid in incoming().adminIds &&
@@ -442,6 +457,7 @@ service cloud.firestore {
                        );
 
       allow update: if isSignedIn() &&
+                       !isBanned() &&
                        isValidId(chatId) &&
                        request.auth.uid in existing().participantIds &&
                        isValidShamChat(incoming()) &&
@@ -462,6 +478,7 @@ service cloud.firestore {
           request.auth.uid in get(/databases/$(database)/documents/sham_chats/$(chatId)).data.participantIds;
 
         allow create: if isSignedIn() &&
+                         !isBanned() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          incoming().senderId == request.auth.uid &&
@@ -476,6 +493,7 @@ service cloud.firestore {
                          );
 
         allow update: if isSignedIn() &&
+                         !isBanned() &&
                          isValidShamChatMessage(incoming(), chatId) &&
                          incoming().chatId == existing().chatId &&
                          incoming().senderId == existing().senderId &&
@@ -490,9 +508,10 @@ service cloud.firestore {
       }
     }
 
-    // --- 24h Sham Statuses (no public feed/comments) ---
+    // --- 24h Sham Statuses (no public feed/comments; Admin can moderate) ---
     match /sham_statuses/{statusId} {
       allow get: if isSignedIn() && (
+        isAdmin() ||
         existing().ownerId == request.auth.uid ||
         (
           existing().expiresAt > request.time &&
@@ -509,6 +528,7 @@ service cloud.firestore {
       );
 
       allow list: if isSignedIn() && (
+        isAdmin() ||
         existing().ownerId == request.auth.uid ||
         (
           ('allowedViewerIds' in existing()) &&
@@ -517,11 +537,13 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn() &&
+                       !isBanned() &&
                        isValidId(statusId) &&
                        incoming().ownerId == request.auth.uid &&
                        isValidShamStatus(incoming());
 
       allow update: if isSignedIn() &&
+                       !isBanned() &&
                        isValidId(statusId) &&
                        isValidShamStatus(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
@@ -531,12 +553,12 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'viewerNames'])
                        );
 
-      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // --- Safety & Technical Reports (Owner read/create only) ---
+    // --- Safety & Technical Reports (Owner read/create; Admin moderation) ---
     match /reports/{reportId} {
-      allow get, list: if isSignedIn() && existing().reporterId == request.auth.uid;
+      allow get, list: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(reportId) &&
@@ -552,12 +574,21 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow update, delete: if false;
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().reporterId == existing().reporterId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status is string && incoming().status in ['pending', 'in_review', 'resolved', 'dismissed'] &&
+                       (!('adminNote' in incoming()) || (incoming().adminNote is string && incoming().adminNote.size() <= 1000)) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(reportId);
     }
 
-    // --- Technical Support Tickets & Replies (Owner-scoped only) ---
+    // --- Technical Support Tickets & Replies (Owner-scoped + Admin moderation) ---
     match /support_tickets/{ticketId} {
-      allow get, list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(ticketId) &&
@@ -573,19 +604,32 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow update: if isSignedIn() &&
+      allow update: if (
+                       isSignedIn() &&
                        existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().status == existing().status &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastReplyPreview', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastReplyPreview', 'updatedAt'])
+                     ) || (
+                       isAdmin() &&
+                       isValidId(ticketId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status is string && incoming().status in ['open', 'answered', 'closed'] &&
+                       (!('lastReplyPreview' in incoming()) || (incoming().lastReplyPreview is string && incoming().lastReplyPreview.size() <= 300)) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastReplyPreview', 'updatedAt'])
+                     );
 
       allow delete: if false;
 
       match /replies/{replyId} {
-        allow get, list: if isSignedIn() &&
-          get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid;
+        allow get, list: if isSignedIn() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(replyId) &&
@@ -593,12 +637,66 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 80 &&
                          incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 3000 &&
-                         incoming().fromAdmin == false &&
-                         get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid &&
-                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         (
+                           (
+                             incoming().fromAdmin == false &&
+                             get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid
+                           ) || (
+                             isAdmin() &&
+                             incoming().fromAdmin == true
+                           )
+                         );
 
         allow update, delete: if false;
       }
+    }
+
+    // --- Zero-Trust Admin Roles (Provisioned via Firebase Console / Admin SDK only) ---
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) && isValidId(adminUid);
+      allow list, create, update, delete: if false;
+    }
+
+    // --- Banned Users Registry (Admin-managed; target user may read own ban status) ---
+    match /banned_users/{targetUid} {
+      allow get: if (isOwner(targetUid) || isAdmin()) && isValidId(targetUid);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(targetUid) &&
+                               targetUid != request.auth.uid &&
+                               incoming().keys().hasAll(['targetUid', 'displayName', 'reason', 'bannedBy', 'createdAt']) &&
+                               incoming().keys().hasOnly(['targetUid', 'displayName', 'reason', 'bannedBy', 'createdAt']) &&
+                               incoming().targetUid == targetUid &&
+                               incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
+                               incoming().reason is string && incoming().reason.size() >= 1 && incoming().reason.size() <= 500 &&
+                               incoming().bannedBy == request.auth.uid &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow delete: if isAdmin() && isValidId(targetUid);
+    }
+
+    // --- Official App Announcements (Signed-in read; Admin-managed write) ---
+    match /app_announcements/{annId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(annId) &&
+                       incoming().keys().hasAll(['title', 'body', 'severity', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'body', 'severity', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160 &&
+                       incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 2000 &&
+                       incoming().severity is string && incoming().severity in ['info', 'warning', 'urgent'] &&
+                       incoming().active is bool &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+      allow update: if isAdmin() &&
+                       isValidId(annId) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().active is bool &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['active', 'title', 'body', 'severity', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(annId);
     }
   }
 }

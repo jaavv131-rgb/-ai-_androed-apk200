@@ -20,9 +20,13 @@ class ShamContainer(context: Context) {
     val dao = database.shamDao()
     val settingsStore = SettingsDataStore(appContext)
     val webSearchService = WebSearchService(appContext)
-    val localOfflineEngine = LocalOfflineEngine(appContext, dao)
+    val localModelManager = com.example.ai.LocalModelManager(appContext)
+    val localOfflineEngine = LocalOfflineEngine(appContext, dao, localModelManager)
     val aiRepository = ShamAiRepository(webSearchService, localOfflineEngine)
     val codingStudioRepository: CodingStudioRepository by lazy { CodingStudioRepository(appContext) }
+    val localBackupManager: com.example.utils.LocalBackupManager by lazy {
+        com.example.utils.LocalBackupManager(appContext, dao, settingsStore, codingStudioRepository)
+    }
     val firestoreSyncRepository: FirestoreSyncRepository by lazy { FirestoreSyncRepository(appContext) }
     val shamChatRepository: ShamChatRepository by lazy { ShamChatRepository(appContext) }
     val shamContactsRepository: ShamContactsRepository by lazy { ShamContactsRepository(appContext) }
@@ -32,5 +36,26 @@ class ShamContainer(context: Context) {
     }
     val socialManagerRepository: ShamSocialManagerRepository by lazy {
         ShamSocialManagerRepository(appContext, dao, aiRepository)
+    }
+    val shamMapsRepository: com.example.data.remote.ShamMapsRepository by lazy {
+        com.example.data.remote.ShamMapsRepository(appContext, settingsStore)
+    }
+    val adminRepository: com.example.data.remote.AdminRepository by lazy {
+        com.example.data.remote.AdminRepository(appContext)
+    }
+    val videoStudioRepository: com.example.video.VideoStudioRepository by lazy {
+        com.example.video.VideoStudioRepository(appContext)
+    }
+    val effectsLibraryRepository: com.example.video.EffectsLibraryRepository by lazy {
+        com.example.video.EffectsLibraryRepository(appContext)
+    }
+    val videoTimelineRenderer: com.example.video.VideoTimelineRenderer by lazy {
+        com.example.video.VideoTimelineRenderer(appContext)
+    }
+    val videoMp4Exporter: com.example.video.VideoMp4Exporter by lazy {
+        com.example.video.VideoMp4Exporter(appContext, videoTimelineRenderer, effectsLibraryRepository)
+    }
+    val aiMontagePlanner: com.example.video.AiMontagePlanner by lazy {
+        com.example.video.AiMontagePlanner(appContext, videoStudioRepository, effectsLibraryRepository, aiRepository)
     }
 }

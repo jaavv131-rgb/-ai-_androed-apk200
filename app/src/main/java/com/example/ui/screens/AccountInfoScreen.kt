@@ -283,12 +283,12 @@ private fun GuestAccountInfoCard(
     ShamGlassCard(modifier = Modifier.testTag("account_guest_gate_card")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                "تسجيل الدخول مطلوب لإدارة معلومات الحساب",
+                "ربط حساب Google (اختياري للملف الشخصي السحابي)",
                 style = MaterialTheme.typography.titleMedium,
                 color = ShamSilverBright
             )
             Text(
-                "أنت تتصفح حالياً بوضع الزائر. سجّل الدخول بحساب Google لإدارة اسمك وصورتك الشخصية وأمان أجهزتك ومزامنة محادثاتك.",
+                "جميع ميزات وأدوات Sham AI تعمل بالكامل دون تسجيل دخول. ربط حساب Google اختياري فقط لحفظ اسمك وصورتك وإدارة أمان الأجهزة والمزامنة السحابية.",
                 style = MaterialTheme.typography.bodySmall,
                 color = ShamSilverMuted
             )

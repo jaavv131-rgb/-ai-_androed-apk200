@@ -1,15 +1,20 @@
 package com.example.coding
 
 import android.content.Context
+import android.net.Uri
 import com.example.data.local.NoteEntity
 import com.example.utils.DocumentProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.zip.ZipInputStream
 
 class CodingStudioRepository(
     context: Context,
@@ -282,6 +287,130 @@ class CodingStudioRepository(
         return DocumentProcessor.exportCodeProjectZip(appContext, project.name, cleanMap)
     }
 
+    suspend fun importProjectFromZipUri(
+        uri: Uri,
+        suggestedName: String = "مشروع مستورد"
+    ): Result<StudioProject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stream = appContext.contentResolver.openInputStream(uri)
+                ?: error("تعذر فتح ملف ZIP المختار.")
+            stream.use { importProjectFromZipStream(it, suggestedName) }
+        }
+    }
+
+    suspend fun importProjectFromZipStream(
+        inputStream: InputStream,
+        suggestedName: String = "مشروع مستورد"
+    ): StudioProject = withContext(Dispatchers.IO) {
+        val rawEntries = linkedMapOf<String, String>()
+        val binaryExtensions = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "ico", "jar", "aar", "class",
+            "dex", "so", "apk", "aab", "keystore", "jks", "ttf", "otf", "woff", "woff2", "mp4", "mp3", "wav"
+        )
+        var totalChars = 0
+        val maxFiles = 150
+        val maxTotalChars = 3_000_000
+
+        ZipInputStream(BufferedInputStream(inputStream)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null && rawEntries.size < maxFiles) {
+                if (!entry.isDirectory) {
+                    val safe = runCatching { sanitizeRelativePath(entry.name) }.getOrNull()
+                    if (safe != null) {
+                        val fileName = safe.substringAfterLast('/')
+                        val ext = fileName.substringAfterLast('.', "").lowercase()
+                        val isSecret = fileName.equals(".env", ignoreCase = true) ||
+                            fileName.startsWith(".env.", ignoreCase = true) ||
+                            safe.contains("/.git/") ||
+                            safe.startsWith(".git/") ||
+                            safe.contains("node_modules/") ||
+                            safe.startsWith("build/")
+                        if (!isSecret && ext !in binaryExtensions) {
+                            val buf = ByteArray(8192)
+                            val baos = ByteArrayOutputStream()
+                            var fileBytes = 0
+                            while (true) {
+                                val r = zip.read(buf)
+                                if (r <= 0) break
+                                fileBytes += r
+                                if (fileBytes > 256 * 1024) break
+                                baos.write(buf, 0, r)
+                            }
+                            if (fileBytes <= 256 * 1024) {
+                                val text = baos.toByteArray().toString(StandardCharsets.UTF_8)
+                                if (!text.contains('\u0000') && totalChars + text.length <= maxTotalChars) {
+                                    rawEntries[safe] = text
+                                    totalChars += text.length
+                                }
+                            }
+                        }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+
+        require(rawEntries.isNotEmpty()) { "ملف ZIP فارغ أو لا يحتوي على ملفات برمجية نصية صالحة." }
+
+        // Strip common single top-level directory wrapper if all files share it
+        val firstSegments = rawEntries.keys.map { it.substringBefore('/', "") }.distinct()
+        val hasSingleRoot = firstSegments.size == 1 && firstSegments.first().isNotBlank() && rawEntries.keys.all { '/' in it }
+        val normalizedMap = if (hasSingleRoot) {
+            val prefix = "${firstSegments.first()}/"
+            rawEntries.entries.associate { (k, v) -> k.removePrefix(prefix) to v }
+        } else {
+            rawEntries
+        }
+
+        val now = System.currentTimeMillis()
+        val cleanName = suggestedName.trim().removeSuffix(".zip").ifBlank { "مشروع مستورد" }
+        val inferredType = when {
+            normalizedMap.keys.any { it.equals("AndroidManifest.xml", true) || it.endsWith("build.gradle.kts", true) || it.endsWith("build.gradle", true) } ->
+                StudioProjectType.ANDROID_APP
+            normalizedMap.keys.any { it.endsWith(".html", true) } ->
+                StudioProjectType.WEB_APP
+            else ->
+                StudioProjectType.UTILITY
+        }
+        val studioFiles = normalizedMap.entries.sortedBy { it.key }.map { (path, content) ->
+            StudioFile(sanitizeRelativePath(path), content, now, modifiedByAi = false)
+        }
+        val project = StudioProject(
+            id = UUID.randomUUID().toString(),
+            name = cleanName,
+            description = "تم الاستيراد من أرشيف ZIP (${studioFiles.size} ملفاً)",
+            type = inferredType,
+            files = studioFiles,
+            chatHistory = listOf(
+                StudioChatTurn(
+                    id = UUID.randomUUID().toString(),
+                    role = "assistant",
+                    text = "تم استيراد مشروع «$cleanName» بنجاح (${studioFiles.size} ملفات نصية). يمكنك الآن تعديل الأكواد أو طلب تحسينها بالذكاء الاصطناعي.",
+                    assistantLabel = "Sham AI",
+                    createdAt = now
+                )
+            ),
+            revisions = listOf(
+                StudioRevision(
+                    id = UUID.randomUUID().toString(),
+                    label = "استيراد ZIP الأولي",
+                    summary = "استيراد ${studioFiles.size} ملفاً من أرشيف ZIP",
+                    createdAt = now,
+                    filesSnapshot = studioFiles.associate { it.path to it.content }
+                )
+            ),
+            apkConfig = StudioApkBuildConfig(
+                appName = cleanName,
+                applicationId = generateSafeApplicationId(cleanName)
+            ),
+            createdAt = now,
+            updatedAt = now
+        )
+        writeProject(project)
+        project
+    }
+
     // --- External AI Connections (Secrets encrypted via KeystoreCrypto) ---
     suspend fun listExternalConnections(): List<ExternalAiConnection> = withContext(Dispatchers.IO) {
         if (!providersFile.exists()) return@withContext emptyList()
@@ -290,7 +419,12 @@ class CodingStudioRepository(
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val type = ExternalAiProviderType.fromKey(o.optString("providerType"))
+                    val rawProvider = o.optString("providerType").lowercase()
+                    val baseUrl = o.optString("baseUrl", "")
+                    if (rawProvider == "openai" || baseUrl.contains("api.openai.com", true) || baseUrl.contains("chatgpt.com", true)) {
+                        continue
+                    }
+                    val type = ExternalAiProviderType.fromKey(rawProvider)
                     val modelsArr = o.optJSONArray("availableModels")
                     val models = buildList {
                         if (modelsArr != null) {
@@ -302,7 +436,7 @@ class CodingStudioRepository(
                             id = o.getString("id"),
                             providerType = type,
                             displayName = o.optString("displayName", type.arabicTitle),
-                            baseUrl = o.optString("baseUrl", type.defaultBaseUrl),
+                            baseUrl = baseUrl.ifBlank { type.defaultBaseUrl },
                             encryptedApiKey = o.optString("encryptedApiKey", ""),
                             availableModels = models,
                             selectedModel = o.optString("selectedModel", models.first()),
@@ -321,8 +455,14 @@ class CodingStudioRepository(
     suspend fun saveExternalConnection(connection: ExternalAiConnection, rawApiKeyIfChanged: String?): Result<ExternalAiConnection> =
         withContext(Dispatchers.IO) {
             runCatching {
+                require(!connection.baseUrl.contains("api.openai.com", true) && !connection.baseUrl.contains("chatgpt.com", true)) {
+                    "تم إلغاء ربط ChatGPT و OpenAI من Sham AI."
+                }
+                val isLocal = connection.baseUrl.startsWith("http://127.0.0.1") || connection.baseUrl.startsWith("http://localhost")
                 val encryptedKey = if (!rawApiKeyIfChanged.isNullOrBlank()) {
                     secretVault.encryptSecret(rawApiKeyIfChanged).getOrThrow()
+                } else if (isLocal) {
+                    connection.encryptedApiKey
                 } else {
                     require(connection.encryptedApiKey.isNotBlank()) { "مفتاح API مطلوب." }
                     connection.encryptedApiKey

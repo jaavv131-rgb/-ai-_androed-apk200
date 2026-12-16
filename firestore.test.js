@@ -398,3 +398,187 @@ test("Account management: username uniqueness, duplicate lookup hijack preventio
     })
   );
 });
+
+test("Sham Chat allows location messageType for unblocked participants", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = new Date(Date.now() - 4000);
+  const chatId = "direct_loc_test";
+
+  await assertSucceeds(
+    aliceDb.collection("sham_chats").doc(chatId).set({
+      chatType: "direct",
+      title: "محادثة مواقع",
+      participantIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID, BOB_UID],
+      directUserA: ALICE_UID,
+      directUserB: BOB_UID,
+      lastMessageText: "📍 دمشق",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("sham_chats").doc(chatId).collection("messages").doc("loc_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "أحمد",
+      messageType: "location",
+      text: "ساحة الأمويين",
+      mediaData: "33.513807,36.276528",
+      mediaName: "ساحة الأمويين",
+      edited: false,
+      deletedForEveryone: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Zero-trust Admin Panel enforces moderation, ban restrictions, announcements, and rejects self-promotion", async () => {
+  const ADMIN_UID = "verified_admin_uid";
+  const ts = new Date(Date.now() - 5000);
+
+  const DOC_ADMIN_UID = "doc_only_admin_uid";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(ADMIN_UID).set({ role: "admin", grantedAt: ts });
+    await ctx.firestore().collection("admins").doc(DOC_ADMIN_UID).set({ role: "admin", grantedAt: ts });
+  });
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { admin: true }).firestore();
+  const docAdminDb = testEnv.authenticatedContext(DOC_ADMIN_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Normal user CANNOT self-promote or list admins; both claim-based and doc-only admins can verify /admins/{uid}
+  await assertFails(aliceDb.collection("admins").doc(ALICE_UID).set({ role: "admin" }));
+  await assertFails(aliceDb.collection("admins").get());
+  await assertSucceeds(adminDb.collection("admins").doc(ADMIN_UID).get());
+  await assertSucceeds(docAdminDb.collection("admins").doc(DOC_ADMIN_UID).get());
+  await assertSucceeds(
+    docAdminDb.collection("app_announcements").doc("ann_doc_admin").set({
+      title: "إعلان من مشرف قاعدة البيانات",
+      body: "تأكيد عمل /admins/{uid}",
+      severity: "info",
+      active: true,
+      createdBy: DOC_ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice files a report and support ticket
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_admin_1").set({
+      trackingCode: "RPT-901",
+      reporterId: ALICE_UID,
+      reporterName: "أحمد",
+      targetType: "user",
+      targetId: BOB_UID,
+      category: "abuse",
+      description: "سلوك مسيء في الدردشة",
+      status: "pending",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("tk_admin_1").set({
+      trackingCode: "SUP-901",
+      userId: ALICE_UID,
+      userName: "أحمد",
+      category: "technical",
+      subject: "مشكلة خرائط",
+      description: "تفاصيل المشكلة",
+      status: "open",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot inspect Alice's report or moderate it
+  await assertFails(bobDb.collection("reports").doc("rep_admin_1").get());
+  await assertFails(
+    bobDb.collection("reports").doc("rep_admin_1").update({
+      status: "resolved",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Verified admin CAN moderate report and answer support ticket
+  await assertSucceeds(
+    adminDb.collection("reports").doc("rep_admin_1").update({
+      status: "resolved",
+      adminNote: "تمت مراجعة البلاغ واتخاذ الإجراء",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("support_tickets").doc("tk_admin_1").collection("replies").doc("adm_rep_1").set({
+      ticketId: "tk_admin_1",
+      senderId: ADMIN_UID,
+      senderName: "إدارة Sham AI",
+      fromAdmin: true,
+      body: "تم حل المشكلة.",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("support_tickets").doc("tk_admin_1").update({
+      status: "answered",
+      lastReplyPreview: "تم حل المشكلة.",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin publishes announcement; signed-in user reads it; non-admin cannot write/delete announcements
+  await assertSucceeds(
+    adminDb.collection("app_announcements").doc("ann_live_1").set({
+      title: "تحديث Sham AI",
+      body: "تم تفعيل خرائط شام الجديدة",
+      severity: "info",
+      active: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("app_announcements").doc("ann_live_1").get());
+  await assertFails(
+    aliceDb.collection("app_announcements").doc("ann_fake").set({
+      title: "مزيف",
+      body: "محتوى",
+      severity: "info",
+      active: true,
+      createdBy: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin bans Bob -> Bob can read his own ban record, Alice cannot read banned_users, Bob cannot create statuses or chats
+  await assertSucceeds(
+    adminDb.collection("banned_users").doc(BOB_UID).set({
+      targetUid: BOB_UID,
+      displayName: "بوب",
+      reason: "إساءة متكررة",
+      bannedBy: ADMIN_UID,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(bobDb.collection("banned_users").doc(BOB_UID).get());
+  await assertFails(aliceDb.collection("banned_users").doc(BOB_UID).get());
+  await assertFails(aliceDb.collection("banned_users").get());
+  await assertFails(
+    bobDb.collection("sham_statuses").doc("st_banned_bob").set({
+      ownerId: BOB_UID,
+      ownerName: "بوب",
+      statusType: "text",
+      caption: "محاولة نشر بعد الحظر",
+      audienceMode: "all",
+      viewerIds: [],
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: ts,
+    })
+  );
+});

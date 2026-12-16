@@ -124,9 +124,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ai.ShamModelTier
 import com.example.data.local.MessageEntity
+import com.example.ui.components.AnimatedBrandWatermark
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.components.ShamUnifiedIcon
 import com.example.ui.components.SyrianIndependenceFlag
+import com.example.ui.components.WatermarkVariant
 import com.example.ui.theme.ArabicFontOption
 import com.example.ui.theme.LocalShamTypographyPrefs
 import com.example.ui.theme.ShamAiBubbleBorder
@@ -173,13 +175,12 @@ fun HomeAndChatScreen(
     val guestRemaining by viewModel.guestRemainingMessages.collectAsStateWithLifecycle()
     val guestLimitNotice by viewModel.guestLimitNotice.collectAsStateWithLifecycle()
     val guestLockPrompt by viewModel.guestLockPrompt.collectAsStateWithLifecycle()
-    val isGuest = viewModel.isGuestMode
-
     val isSendBusy = sendState is ChatSendState.Loading ||
         sendState is ChatSendState.Searching ||
         sendState is ChatSendState.Streaming
     val isOnline = remember(messages.size, sendState) { viewModel.isOnline() }
     val selectedTier = ShamModelTier.fromKey(settings.selectedModelKey)
+    val isLocalOnly = settings.preferOfflineLocalMode
     val waSupportUrl = stringResource(R.string.support_whatsapp_url)
 
     val inputText by viewModel.composerText.collectAsStateWithLifecycle()
@@ -191,7 +192,6 @@ fun HomeAndChatScreen(
     var isListeningMic by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showFontPickerDialog by remember { mutableStateOf(false) }
-    var showDeleteGuestConfirm by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
 
@@ -288,7 +288,7 @@ fun HomeAndChatScreen(
                 .widthIn(max = 760.dp)
                 .align(Alignment.TopCenter)
         ) {
-            // Minimal ChatGPT-style Top Header
+            // Minimal Top Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -336,10 +336,15 @@ fun HomeAndChatScreen(
                                 )
                             }
                             Text(
-                                text = selectedTier.displayName,
+                                text = when {
+                                    isLocalOnly -> "Sham Local • وضع محلي مفعّل"
+                                    isOnline -> selectedTier.displayName
+                                    else -> "${selectedTier.displayName} • وضع محلي"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = ShamEmerald,
-                                maxLines = 1
+                                color = if (!isLocalOnly && isOnline) ShamEmerald else ShamWarning,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -352,7 +357,7 @@ fun HomeAndChatScreen(
                             .testTag("model_dropdown_menu")
                     ) {
                         ShamModelTier.entries.forEach { tier ->
-                            val isSelected = tier == selectedTier
+                            val isSelected = !isLocalOnly && tier == selectedTier
                             DropdownMenuItem(
                                 text = {
                                     Row(
@@ -396,6 +401,43 @@ fun HomeAndChatScreen(
                                 modifier = Modifier.testTag("model_option_${tier.key.lowercase()}")
                             )
                         }
+                        HorizontalDivider(color = ShamEmerald.copy(alpha = 0.25f))
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.widthIn(min = 210.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Sham Local (بدون إنترنت)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (isLocalOnly) ShamEmerald else ShamSilverBright
+                                        )
+                                        Text(
+                                            text = "تلخيص محلي، حسابات، وفحص أكواد وبيانات الهاتف دون شبكة",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ShamBlue,
+                                            maxLines = 2
+                                        )
+                                    }
+                                    if (isLocalOnly) {
+                                        Icon(
+                                            Icons.Outlined.CheckCircle,
+                                            contentDescription = "الوضع المحلي مفعّل",
+                                            tint = ShamEmerald,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                viewModel.setPreferOfflineLocalMode(true)
+                                showModelMenu = false
+                            },
+                            modifier = Modifier.testTag("model_option_local_only")
+                        )
                     }
                 }
 
@@ -471,53 +513,6 @@ fun HomeAndChatScreen(
 
             HorizontalDivider(thickness = 0.6.dp, color = ShamSurfaceElevated)
 
-            if (isGuest) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ShamSurfaceElevated.copy(alpha = 0.72f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("guest_status_banner")
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.guest_mode_badge),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ShamEmerald,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "المتبقي في الجلسة: $guestRemaining/${GuestSessionPolicy.MAX_MESSAGES_PER_SESSION}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShamSilverMuted,
-                            maxLines = 1
-                        )
-                    }
-                    TextButton(
-                        onClick = { onNavigate("auth_portal") },
-                        modifier = Modifier.testTag("home_guest_sign_in_button")
-                    ) {
-                        Text("دخول Google", color = ShamBlue, maxLines = 1)
-                    }
-                    IconButton(
-                        onClick = { showDeleteGuestConfirm = true },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("home_guest_delete_session_button")
-                    ) {
-                        Icon(
-                            Icons.Outlined.DeleteOutline,
-                            contentDescription = stringResource(R.string.guest_delete_session_cta),
-                            tint = ShamWarning,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
             // Main Chat Content or Clean Welcome State (Responsive bubble max width)
             BoxWithConstraints(
                 modifier = Modifier
@@ -546,21 +541,12 @@ fun HomeAndChatScreen(
                                     .fillMaxWidth()
                                     .padding(top = 28.dp, bottom = 12.dp, start = 12.dp, end = 12.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(ShamSurfaceElevated)
-                                        .border(1.2.dp, ShamEmerald.copy(alpha = 0.65f), CircleShape)
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_sham_logo_src_1796970706098),
-                                        contentDescription = "Sham AI",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
+                                AnimatedBrandWatermark(
+                                    variant = WatermarkVariant.AI_LOADING,
+                                    size = 76.dp,
+                                    showLabel = true,
+                                    testTagName = "chat_welcome_watermark"
+                                )
                                 Text(
                                     text = "كيف يمكنني مساعدتك اليوم؟",
                                     style = MaterialTheme.typography.headlineMedium,
@@ -585,23 +571,11 @@ fun HomeAndChatScreen(
                                     AssistChip(
                                         onClick = { onNavigate("sham_chat") },
                                         label = { Text("دردشة Sham Chat", maxLines = 1) },
-                                        leadingIcon = if (isGuest) {
-                                            { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = ShamWarning) }
-                                        } else null,
                                         colors = AssistChipDefaults.assistChipColors(labelColor = ShamEmerald)
                                     )
                                     AssistChip(
-                                        onClick = {
-                                            if (isGuest) {
-                                                viewModel.promptGuestFeatureLock("توليد الصور")
-                                            } else {
-                                                showImageGenDialog = true
-                                            }
-                                        },
+                                        onClick = { showImageGenDialog = true },
                                         label = { Text("توليد صورة", maxLines = 1) },
-                                        leadingIcon = if (isGuest) {
-                                            { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = ShamWarning) }
-                                        } else null,
                                         colors = AssistChipDefaults.assistChipColors(labelColor = ShamBlue)
                                     )
                                 }
@@ -665,7 +639,13 @@ fun HomeAndChatScreen(
                                                 .border(1.dp, ShamAiBubbleBorder.copy(alpha = 0.30f), liveShape)
                                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                                         ) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = ShamEmerald, strokeWidth = 2.dp)
+                                            AnimatedBrandWatermark(
+                                                variant = WatermarkVariant.AI_LOADING,
+                                                size = 24.dp,
+                                                showLabel = false,
+                                                playEntrance = false,
+                                                testTagName = "chat_loading_watermark"
+                                            )
                                             Text("شام AI يكتب…", style = MaterialTheme.typography.bodySmall, color = ShamSilverMuted)
                                         }
                                     }
@@ -688,7 +668,13 @@ fun HomeAndChatScreen(
                                                 .border(1.dp, ShamAiBubbleBorder.copy(alpha = 0.35f), liveShape)
                                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                                         ) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = ShamBlue, strokeWidth = 2.dp)
+                                            AnimatedBrandWatermark(
+                                                variant = WatermarkVariant.AI_LOADING,
+                                                size = 24.dp,
+                                                showLabel = false,
+                                                playEntrance = false,
+                                                testTagName = "chat_searching_watermark"
+                                            )
                                             Text("جارٍ البحث عن: ${st.query}", style = MaterialTheme.typography.bodySmall, color = ShamBlue)
                                         }
                                     }
@@ -784,7 +770,13 @@ fun HomeAndChatScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (isGeneratingChatImage) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = ShamEmerald)
+                                            AnimatedBrandWatermark(
+                                                variant = WatermarkVariant.AI_LOADING,
+                                                size = 34.dp,
+                                                showLabel = false,
+                                                playEntrance = false,
+                                                testTagName = "chat_image_loading_watermark"
+                                            )
                                             Text("جارٍ إنشاء الصورة بالذكاء الاصطناعي (قد يستغرق 30-60 ثانية)…")
                                         }
                                     }
@@ -816,6 +808,20 @@ fun HomeAndChatScreen(
                             }
                         }
                     }
+                }
+
+                if (messages.isNotEmpty() || sendState !is ChatSendState.Idle) {
+                    AnimatedBrandWatermark(
+                        variant = WatermarkVariant.CORNER_BADGE,
+                        size = 20.dp,
+                        showLabel = true,
+                        opacity = 0.56f,
+                        playEntrance = true,
+                        testTagName = "chat_corner_watermark",
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
 
@@ -914,80 +920,62 @@ fun HomeAndChatScreen(
                 ) {
                     IconButton(
                         onClick = {
-                            if (isGuest) {
-                                viewModel.promptGuestFeatureLock("تحليل الصور")
-                            } else {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
                         modifier = Modifier.size(40.dp).testTag("home_attach_image_btn")
                     ) {
                         Icon(
                             Icons.Outlined.Image,
                             contentDescription = "إرفاق صورة",
-                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            tint = ShamEmerald,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
                         onClick = {
-                            if (isGuest) {
-                                viewModel.promptGuestFeatureLock("تحليل الفيديو")
-                            } else {
-                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
+                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                         },
                         modifier = Modifier.size(40.dp).testTag("home_attach_video_btn")
                     ) {
                         Icon(
                             Icons.Outlined.VideoLibrary,
                             contentDescription = "تحليل فيديو",
-                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            tint = ShamEmerald,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
                         onClick = {
-                            if (isGuest) {
-                                viewModel.promptGuestFeatureLock("إرفاق مستند")
-                            } else {
-                                docPicker.launch(arrayOf("*/*"))
-                            }
+                            docPicker.launch(arrayOf("*/*"))
                         },
                         modifier = Modifier.size(40.dp).testTag("home_attach_doc_btn")
                     ) {
                         Icon(
                             Icons.Outlined.AttachFile,
                             contentDescription = "إرفاق مستند",
-                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            tint = ShamEmerald,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
-                        onClick = {
-                            if (isGuest) {
-                                viewModel.promptGuestFeatureLock("توليد الصور")
-                            } else {
-                                showImageGenDialog = true
-                            }
-                        },
+                        onClick = { showImageGenDialog = true },
                         modifier = Modifier.size(40.dp).testTag("home_generate_image_btn")
                     ) {
                         Icon(
                             Icons.Outlined.AutoFixHigh,
                             contentDescription = "توليد صورة",
-                            tint = if (isGuest) ShamSilverMuted else ShamEmerald,
+                            tint = ShamEmerald,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     Spacer(Modifier.weight(1f))
                     FilterChip(
-                        selected = !isGuest && forceSearch,
+                        selected = forceSearch,
                         onClick = { viewModel.setForceWebSearch(!forceSearch) },
                         label = { Text("بحث ويب", style = MaterialTheme.typography.labelMedium) },
                         leadingIcon = {
                             Icon(
-                                if (isGuest) Icons.Outlined.Lock else Icons.Outlined.Public,
+                                Icons.Outlined.Public,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1242,32 +1230,6 @@ fun HomeAndChatScreen(
             }
         )
     }
-
-    if (showDeleteGuestConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteGuestConfirm = false },
-            containerColor = ShamSurfaceDark,
-            title = { Text(stringResource(R.string.guest_delete_session_cta), color = ShamSilverBright) },
-            text = {
-                Text(
-                    "سيتم مسح جميع محادثات الزائر الحالية وإعادة تعيين عداد الجلسة على هذا الجهاز.",
-                    color = ShamSilverMuted
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteGuestConfirm = false
-                        viewModel.deleteGuestSessionAndChats()
-                    },
-                    modifier = Modifier.testTag("confirm_delete_guest_session_button")
-                ) { Text("حذف الجلسة", color = ShamWarning) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteGuestConfirm = false }) { Text("إلغاء", color = ShamSilverMuted) }
-            }
-        )
-    }
 }
 
 @Composable
@@ -1459,18 +1421,36 @@ private fun ChatMessageItem(
                         ) {
                             Text("المصادر:", style = MaterialTheme.typography.labelMedium, color = ShamBlue)
                             plainSources.lines().forEach { line ->
-                                val parts = line.split(" | ")
-                                val title = parts.getOrNull(0).orEmpty()
-                                val url = parts.getOrNull(1).orEmpty()
-                                if (url.isNotBlank()) {
-                                    Text(
-                                        text = "• $title",
-                                        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.ContentOrRtl),
-                                        color = ShamBlue,
+                                val parts = line.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
+                                val badge = if (parts.size >= 3) parts[0] else ""
+                                val title = when {
+                                    parts.size >= 3 -> parts[1]
+                                    parts.size >= 1 -> parts[0]
+                                    else -> ""
+                                }
+                                val url = if (parts.size >= 2) parts.last() else ""
+                                if (url.startsWith("http", ignoreCase = true) && title.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier
                                             .clickable { onOpenSourceUrl(url) }
                                             .padding(vertical = 2.dp)
-                                    )
+                                            .testTag("chat_source_link")
+                                    ) {
+                                        if (badge.isNotBlank()) {
+                                            Text(
+                                                text = "[$badge]",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ShamEmerald
+                                            )
+                                        }
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.ContentOrRtl),
+                                            color = ShamBlue
+                                        )
+                                    }
                                 }
                             }
                         }

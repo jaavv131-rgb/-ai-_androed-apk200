@@ -1,6 +1,20 @@
 package com.example.coding
 
+data class StudioStarterTemplate(
+    val id: String,
+    val titleAr: String,
+    val subtitleAr: String,
+    val projectType: StudioProjectType
+)
+
 object StudioProjectTemplates {
+
+    val starterTemplates: List<StudioStarterTemplate> = listOf(
+        StudioStarterTemplate("game_2d", "لعبة ثنائية الأبعاد", "Canvas تفاعلية لالتقاط النجوم", StudioProjectType.WEB_APP),
+        StudioStarterTemplate("dashboard", "لوحة تحكم وإحصاءات", "مؤشرات ورسوم بيانية تفاعلية", StudioProjectType.WEB_APP),
+        StudioStarterTemplate("calculator", "آلة حاسبة حديثة", "واجهة عربية تدعم العمليات الأساسية", StudioProjectType.WEB_APP),
+        StudioStarterTemplate("portfolio", "ملف أعمال شخصي", "صفحة تعريفية متجاوبة جاهزة للنشر", StudioProjectType.WEBSITE)
+    )
 
     fun createStarterFiles(
         type: StudioProjectType,
@@ -12,6 +26,260 @@ object StudioProjectTemplates {
         StudioProjectType.WEB_APP -> createWebAppFiles(projectName)
         StudioProjectType.UTILITY -> createUtilityFiles(projectName)
     }
+
+    fun createTemplateFiles(templateId: String, projectName: String): List<StudioFile> = when (templateId) {
+        "game_2d" -> createGame2dFiles(projectName)
+        "dashboard" -> createDashboardFiles(projectName)
+        "calculator" -> createCalculatorFiles(projectName)
+        "portfolio" -> createPortfolioFiles(projectName)
+        else -> createWebAppFiles(projectName)
+    }
+
+    private fun createGame2dFiles(projectName: String): List<StudioFile> = listOf(
+        StudioFile(
+            "index.html",
+            """
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>$projectName</title>
+              <link rel="stylesheet" href="styles.css" />
+            </head>
+            <body>
+              <div class="hud">
+                <span>النقاط: <strong id="score">0</strong></span>
+                <button id="restartBtn" type="button">إعادة</button>
+              </div>
+              <canvas id="gameCanvas" width="360" height="460"></canvas>
+              <p class="hint">اسحب أو حرّك الإصبع يميناً ويساراً لالتقاط النجوم الزمردية</p>
+              <script src="app.js"></script>
+            </body>
+            </html>
+            """.trimIndent()
+        ),
+        StudioFile(
+            "styles.css",
+            """
+            body { margin: 0; background: #070b12; color: #eef5fa; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 12px; gap: 10px; }
+            .hud { width: 100%; max-width: 360px; display: flex; justify-content: space-between; align-items: center; }
+            button { background: #00d09c; color: #05130f; border: none; border-radius: 10px; padding: 6px 14px; font-weight: 700; }
+            canvas { background: radial-gradient(circle at top, #122030, #070b12); border: 1px solid #00d09c55; border-radius: 16px; touch-action: none; max-width: 100%; }
+            .hint { color: #8da0b4; font-size: 12px; text-align: center; margin: 0; }
+            """.trimIndent()
+        ),
+        StudioFile(
+            "app.js",
+            """
+            const canvas = document.getElementById("gameCanvas");
+            const ctx = canvas.getContext("2d");
+            const scoreEl = document.getElementById("score");
+            let score = 0, paddleX = 140, paddleW = 80;
+            let stars = [{ x: 180, y: 0, speed: 2.6 }];
+            function reset() { score = 0; scoreEl.textContent = "0"; stars = [{ x: Math.random() * 320 + 20, y: 0, speed: 2.6 }]; }
+            function moveTo(clientX) { const r = canvas.getBoundingClientRect(); paddleX = Math.max(0, Math.min(canvas.width - paddleW, (clientX - r.left) * (canvas.width / r.width) - paddleW / 2)); }
+            canvas.addEventListener("pointermove", e => moveTo(e.clientX));
+            canvas.addEventListener("pointerdown", e => moveTo(e.clientX));
+            document.getElementById("restartBtn").addEventListener("click", reset);
+            function loop() {
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              ctx.fillStyle = "#00d09c";
+              ctx.fillRect(paddleX, canvas.height - 26, paddleW, 12);
+              stars.forEach(s => {
+                s.y += s.speed;
+                ctx.beginPath(); ctx.arc(s.x, s.y, 10, 0, Math.PI * 2); ctx.fillStyle = "#fbbf24"; ctx.fill();
+                if (s.y >= canvas.height - 34 && s.x >= paddleX && s.x <= paddleX + paddleW) {
+                  score += 10; scoreEl.textContent = String(score);
+                  s.y = -10; s.x = Math.random() * 320 + 20; s.speed = Math.min(7, s.speed + 0.15);
+                  if (score % 50 === 0 && stars.length < 4) stars.push({ x: Math.random() * 320 + 20, y: -40, speed: 2.4 });
+                } else if (s.y > canvas.height + 10) {
+                  s.y = -10; s.x = Math.random() * 320 + 20;
+                }
+              });
+              requestAnimationFrame(loop);
+            }
+            loop();
+            """.trimIndent()
+        )
+    )
+
+    private fun createDashboardFiles(projectName: String): List<StudioFile> = listOf(
+        StudioFile(
+            "index.html",
+            """
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>$projectName</title>
+              <link rel="stylesheet" href="styles.css" />
+            </head>
+            <body>
+              <h1>$projectName</h1>
+              <section class="kpis">
+                <div class="card"><span>الزيارات</span><strong id="k1">1,240</strong></div>
+                <div class="card"><span>الطلبات</span><strong id="k2">86</strong></div>
+                <div class="card"><span>النمو</span><strong class="up">+18%</strong></div>
+              </section>
+              <section class="card chart-box">
+                <h2>الأداء الأسبوعي</h2>
+                <div id="bars" class="bars"></div>
+              </section>
+              <script src="app.js"></script>
+            </body>
+            </html>
+            """.trimIndent()
+        ),
+        StudioFile(
+            "styles.css",
+            """
+            body { margin: 0; background: #0a0f18; color: #eef4fa; font-family: system-ui, sans-serif; padding: 16px; }
+            h1 { font-size: 20px; margin-bottom: 14px; }
+            .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+            .card { background: #131c29; border: 1px solid #223044; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
+            .card span { color: #8da0b5; font-size: 12px; }
+            .card strong { font-size: 20px; }
+            .up { color: #00d09c; }
+            .bars { display: flex; align-items: flex-end; gap: 10px; height: 150px; padding-top: 12px; }
+            .bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+            .bar { width: 100%; background: linear-gradient(180deg, #00d09c, #2563eb); border-radius: 8px 8px 2px 2px; }
+            .bar-wrap small { color: #8da0b5; font-size: 11px; }
+            """.trimIndent()
+        ),
+        StudioFile(
+            "app.js",
+            """
+            const data = [
+              { d: "سبت", v: 55 }, { d: "أحد", v: 78 }, { d: "إثنين", v: 64 },
+              { d: "ثلاثاء", v: 92 }, { d: "أربعاء", v: 70 }, { d: "خميس", v: 88 }
+            ];
+            const bars = document.getElementById("bars");
+            data.forEach(item => {
+              const wrap = document.createElement("div"); wrap.className = "bar-wrap";
+              const b = document.createElement("div"); b.className = "bar"; b.style.height = item.v + "%";
+              const lbl = document.createElement("small"); lbl.textContent = item.d;
+              wrap.append(b, lbl); bars.appendChild(wrap);
+            });
+            """.trimIndent()
+        )
+    )
+
+    private fun createCalculatorFiles(projectName: String): List<StudioFile> = listOf(
+        StudioFile(
+            "index.html",
+            """
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>$projectName</title>
+              <link rel="stylesheet" href="styles.css" />
+            </head>
+            <body>
+              <div class="calc">
+                <div id="display" class="display" dir="ltr">0</div>
+                <div id="keys" class="keys"></div>
+              </div>
+              <script src="app.js"></script>
+            </body>
+            </html>
+            """.trimIndent()
+        ),
+        StudioFile(
+            "styles.css",
+            """
+            body { margin: 0; background: #090d14; font-family: system-ui, sans-serif; display: flex; justify-content: center; padding: 20px; }
+            .calc { width: 100%; max-width: 310px; background: #121a26; border: 1px solid #243247; border-radius: 20px; padding: 14px; }
+            .display { background: #070b11; color: #f0f6fc; font-size: 32px; text-align: right; padding: 16px; border-radius: 12px; margin-bottom: 12px; overflow: hidden; }
+            .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+            button { height: 54px; border: none; border-radius: 12px; font-size: 18px; font-weight: 700; background: #1c2738; color: #eef4fa; cursor: pointer; }
+            button.op { background: #1f3b5c; color: #7dd3fc; }
+            button.eq { background: #00d09c; color: #05130f; }
+            button.clr { background: #4c1d24; color: #fda4af; }
+            """.trimIndent()
+        ),
+        StudioFile(
+            "app.js",
+            """
+            const layout = ["C","⌫","/","*","7","8","9","-","4","5","6","+","1","2","3","=","0","."];
+            const display = document.getElementById("display");
+            const keys = document.getElementById("keys");
+            let expr = "";
+            function safeEval(input) {
+              const tokens = input.match(/\d+(?:\.\d+)?|[+\-*/]/g);
+              if (!tokens || tokens.join("") !== input.replace(/\s+/g, "")) return "خطأ";
+              let nums = [parseFloat(tokens[0])], ops = [];
+              for (let i = 1; i < tokens.length; i += 2) {
+                const op = tokens[i], n = parseFloat(tokens[i + 1]);
+                if (!Number.isFinite(n)) return "خطأ";
+                if (op === "*") nums[nums.length - 1] *= n;
+                else if (op === "/") { if (n === 0) return "خطأ"; nums[nums.length - 1] /= n; }
+                else { ops.push(op); nums.push(n); }
+              }
+              let res = nums[0];
+              for (let i = 0; i < ops.length; i++) res = ops[i] === "+" ? res + nums[i + 1] : res - nums[i + 1];
+              return Number.isFinite(res) ? String(Number(res.toFixed(8))) : "خطأ";
+            }
+            layout.forEach(k => {
+              const btn = document.createElement("button"); btn.textContent = k;
+              if (k === "C" || k === "⌫") btn.className = "clr";
+              else if (k === "=") btn.className = "eq";
+              else if ("+-*/".includes(k)) btn.className = "op";
+              if (k === "0") btn.style.gridColumn = "span 3";
+              btn.addEventListener("click", () => {
+                if (k === "C") expr = "";
+                else if (k === "⌫") expr = expr.slice(0, -1);
+                else if (k === "=") expr = safeEval(expr);
+                else expr += k;
+                display.textContent = expr || "0";
+              });
+              keys.appendChild(btn);
+            });
+            """.trimIndent()
+        )
+    )
+
+    private fun createPortfolioFiles(projectName: String): List<StudioFile> = listOf(
+        StudioFile(
+            "index.html",
+            """
+            <!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>$projectName</title>
+              <link rel="stylesheet" href="styles.css" />
+            </head>
+            <body>
+              <header class="hero">
+                <h1>$projectName</h1>
+                <p>مطور ومصمم منتجات رقمية حديثة</p>
+              </header>
+              <main class="grid">
+                <article class="card"><h3>المشروع الأول</h3><p>تطبيق تفاعلي بواجهة عربية مرنة وسريعة.</p></article>
+                <article class="card"><h3>المشروع الثاني</h3><p>موقع تعريفي متكامل متوافق مع جميع الشاشات.</p></article>
+                <article class="card"><h3>المشروع الثالث</h3><p>نظام إدارة مهام وتقارير مبسّط.</p></article>
+              </main>
+            </body>
+            </html>
+            """.trimIndent()
+        ),
+        StudioFile(
+            "styles.css",
+            """
+            body { margin: 0; background: #0a0e16; color: #f0f5fa; font-family: system-ui, sans-serif; padding: 18px; }
+            .hero { text-align: center; padding: 28px 16px; border-radius: 18px; background: linear-gradient(135deg, #0d2a24, #10203a); margin-bottom: 16px; }
+            .hero p { color: #9db0c4; }
+            .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+            .card { background: #131c29; border: 1px solid #223045; border-radius: 14px; padding: 16px; }
+            .card p { color: #96a8bc; font-size: 14px; line-height: 1.6; }
+            """.trimIndent()
+        )
+    )
 
     private fun createAndroidAppFiles(projectName: String, cfg: StudioApkBuildConfig): List<StudioFile> {
         val safePkg = cfg.applicationId.ifBlank { "com.sham.generated.app" }

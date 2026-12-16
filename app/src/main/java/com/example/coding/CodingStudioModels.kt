@@ -103,12 +103,12 @@ enum class ExternalAiProviderType(
     val defaultModel: String,
     val officialApiNote: String
 ) {
-    OPENAI(
-        key = "openai",
-        arabicTitle = "OpenAI API",
-        defaultBaseUrl = "https://api.openai.com/v1",
-        defaultModel = "gpt-4o-mini",
-        officialApiNote = "يتصل عبر مفتاح OpenAI API الرسمي (HTTPS) وبفوترة API مستقلة، وليس عبر تطبيق ChatGPT أو اشتراكه الشخصي."
+    COMPATIBLE(
+        key = "compatible",
+        arabicTitle = "نموذج محلي / متوافق مستقل (Localhost / HTTPS)",
+        defaultBaseUrl = "http://127.0.0.1:11434/v1",
+        defaultModel = "qwen2.5-coder",
+        officialApiNote = "يتصل بخادم نماذج محلي (مثل Ollama أو LM Studio على الجهاز) أو أي خادم نماذج مستقلة مفتوحة المصدر عبر HTTPS."
     ),
     GEMINI(
         key = "gemini",
@@ -123,18 +123,11 @@ enum class ExternalAiProviderType(
         defaultBaseUrl = "https://api.anthropic.com/v1",
         defaultModel = "claude-3-7-sonnet-latest",
         officialApiNote = "يتصل بواجهة Anthropic Messages API الرسمية عبر مفتاح API المستقل."
-    ),
-    COMPATIBLE(
-        key = "compatible",
-        arabicTitle = "مزود OpenAI Compatible مخصص",
-        defaultBaseUrl = "https://api.groq.com/openai/v1",
-        defaultModel = "llama-3.3-70b-versatile",
-        officialApiNote = "يدعم أي خادم HTTPS متوافق مع بروتوكول OpenAI /v1/chat/completions و /v1/models."
     );
 
     companion object {
         fun fromKey(key: String?): ExternalAiProviderType =
-            entries.firstOrNull { it.key == key } ?: OPENAI
+            entries.firstOrNull { it.key == key } ?: COMPATIBLE
     }
 }
 

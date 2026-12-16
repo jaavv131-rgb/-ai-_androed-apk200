@@ -221,7 +221,7 @@ class CodingStudioComprehensiveTest {
         }
 
         val testRes = client.testConnectionAndFetchModels(
-            ExternalAiProviderType.OPENAI,
+            ExternalAiProviderType.COMPATIBLE,
             "http://127.0.0.1:$port/v1",
             "sk-test-123456"
         ).getOrThrow()
@@ -229,7 +229,7 @@ class CodingStudioComprehensiveTest {
         assertTrue(testRes.models.contains("gpt-4o"))
 
         val editPlan = client.generateCodingEdit(
-            providerType = ExternalAiProviderType.OPENAI,
+            providerType = ExternalAiProviderType.COMPATIBLE,
             baseUrl = "http://127.0.0.1:$port/v1",
             rawApiKey = "sk-test-123456",
             modelId = "gpt-4o",
@@ -243,13 +243,46 @@ class CodingStudioComprehensiveTest {
         serverThread.join(3000)
         server.close()
 
-        // Encrypted storage check
+        // OpenAI / ChatGPT endpoints must be rejected
+        assertTrue(
+            client.testConnectionAndFetchModels(
+                ExternalAiProviderType.COMPATIBLE,
+                "https://api.openai.com/v1",
+                "sk-test-123456"
+            ).isFailure
+        )
+        assertTrue(
+            repo.saveExternalConnection(
+                ExternalAiConnection(
+                    id = "blocked_openai",
+                    providerType = ExternalAiProviderType.COMPATIBLE,
+                    displayName = "OpenAI",
+                    baseUrl = "https://api.openai.com/v1",
+                    encryptedApiKey = ""
+                ),
+                rawApiKeyIfChanged = "sk-secret"
+            ).isFailure
+        )
+        assertTrue(
+            repo.saveExternalConnection(
+                ExternalAiConnection(
+                    id = "blocked_chatgpt",
+                    providerType = ExternalAiProviderType.COMPATIBLE,
+                    displayName = "ChatGPT",
+                    baseUrl = "https://chatgpt.com/backend-api",
+                    encryptedApiKey = ""
+                ),
+                rawApiKeyIfChanged = "sk-secret"
+            ).isFailure
+        )
+
+        // Encrypted storage check on local loopback compatible server
         val savedConn = repo.saveExternalConnection(
             ExternalAiConnection(
                 id = "conn1",
-                providerType = ExternalAiProviderType.OPENAI,
-                displayName = "OpenAI",
-                baseUrl = "https://api.openai.com/v1",
+                providerType = ExternalAiProviderType.COMPATIBLE,
+                displayName = "Ollama Local",
+                baseUrl = "http://127.0.0.1:11434/v1",
                 encryptedApiKey = ""
             ),
             rawApiKeyIfChanged = "sk-secret-key-999"
