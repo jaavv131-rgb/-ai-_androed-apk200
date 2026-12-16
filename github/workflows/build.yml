@@ -1,0 +1,60 @@
+
+
+على:
+
+  دفع:
+
+    الفروع:
+
+      - رئيسي
+
+
+وظائف:
+
+  بناء:
+
+    يعمل على: ubuntu-latest
+
+
+    خطوات:
+
+      - الاسم: مصدر الدفع
+
+        يستخدم: actions/checkout@v4
+
+
+      - الاسم: تثبيت JDK 17
+
+        يستخدم: actions/setup-java@v4
+
+        مع:
+
+          التوزيع: تيمورين
+
+          java-version: 17
+
+
+      - الاسم: إعداد حزمة تطوير البرامج لنظام Android
+
+        يستخدم: android-actions/setup-android@v3
+
+
+      - الاسم: إعداد Gradle
+
+        يستخدم: gradle/actions/setup-gradle@v4
+
+
+      - الاسم: إنشاء ملف APK للتصحيح
+
+        تشغيل: gradle assembleDebug --stacktrace
+
+
+      - الاسم: تحميل ملف APK
+
+        يستخدم: actions/upload-artifact@v4
+
+        مع:
+
+          الاسم: app-debug-apk
+
+          المسار: app/build/outputs/apk/debug/app-debug.apk
