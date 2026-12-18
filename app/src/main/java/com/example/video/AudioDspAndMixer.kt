@@ -25,7 +25,8 @@ object AudioDspAndMixer {
         audioFilter: String = "none",
         volume: Float = 1f,
         fadeInMs: Long = 0L,
-        fadeOutMs: Long = 0L
+        fadeOutMs: Long = 0L,
+        reversed: Boolean = false
     ): ShortArray {
         if (samples.isEmpty()) return samples
         val n = samples.size
@@ -132,6 +133,67 @@ object AudioDspAndMixer {
                     if (i >= d2) v += buf[i - d2] * 0.20
                     buf[i] = v.coerceIn(-1.0, 1.0)
                 }
+            }
+            "reverb" -> {
+                val delays = intArrayOf(37, 67, 103, 151).map { ((sampleRate * it) / 1000).coerceIn(1, (n / 2).coerceAtLeast(1)) }
+                val gains = doubleArrayOf(0.42, 0.30, 0.22, 0.14)
+                val wet = buf.copyOf()
+                for (i in 0 until n) {
+                    var sum = buf[i]
+                    for (t in delays.indices) {
+                        val d = delays[t]
+                        if (i >= d) sum += wet[i - d] * gains[t]
+                    }
+                    wet[i] = sum.coerceIn(-1.0, 1.0)
+                }
+                System.arraycopy(wet, 0, buf, 0, n)
+            }
+            "robot" -> {
+                val carrierHz = 95.0
+                for (i in 0 until n) {
+                    val mod = sin(2.0 * Math.PI * carrierHz * i / sampleRate)
+                    buf[i] = (buf[i] * mod * 1.35).coerceIn(-1.0, 1.0)
+                }
+            }
+            "megaphone" -> {
+                var hp = 0.0
+                var lp = 0.0
+                var prevX = 0.0
+                for (i in 0 until n) {
+                    val x = buf[i]
+                    hp = 0.80 * (hp + x - prevX)
+                    prevX = x
+                    lp = lp * 0.55 + hp * 0.45
+                    buf[i] = kotlin.math.tanh(lp * 3.8) * 0.90
+                }
+            }
+            "warm_bass" -> {
+                var lp = 0.0
+                for (i in 0 until n) {
+                    lp = lp * 0.90 + buf[i] * 0.10
+                    buf[i] = (buf[i] * 0.85 + lp * 0.65).coerceIn(-1.0, 1.0)
+                }
+            }
+            "clarity_pro" -> {
+                var prev = 0.0
+                var lp = 0.0
+                for (i in 0 until n) {
+                    val x = buf[i]
+                    val hi = x - prev
+                    prev = x
+                    lp = lp * 0.92 + x * 0.08
+                    val shaped = x * 0.95 + hi * 0.42 - lp * 0.12
+                    buf[i] = kotlin.math.tanh(shaped * 1.25)
+                }
+            }
+        }
+
+        if (reversed) {
+            var lo = 0
+            var hi = n - 1
+            while (lo < hi) {
+                val tmp = buf[lo]; buf[lo] = buf[hi]; buf[hi] = tmp
+                lo++; hi--
             }
         }
 
@@ -251,7 +313,8 @@ object AudioDspAndMixer {
                     audioFilter = clip.audioFilter,
                     volume = clip.volume,
                     fadeInMs = clip.fadeInMs,
-                    fadeOutMs = clip.fadeOutMs
+                    fadeOutMs = clip.fadeOutMs,
+                    reversed = clip.reversed
                 )
                 val startSample = ((clip.startMs.coerceAtLeast(0L) * sampleRate) / 1000L).toInt()
                 for (i in processed.indices) {
@@ -369,16 +432,200 @@ object AudioDspAndMixer {
         val rng = Random(clip.id.hashCode() xor clip.sfxWaveStyle.ordinal)
         val volScale = if (clip.muted) 0.18f else clip.volume.coerceIn(0.25f, 1.3f)
         return List(count) { i ->
-            val p = i.toFloat() / (count - 1).coerceAtLeast(1).toFloat()
+            val rawP = i.toFloat() / (count - 1).coerceAtLeast(1).toFloat()
+            val p = if (clip.reversed) 1f - rawP else rawP
             val env = sin(Math.PI * p).toFloat().coerceIn(0.22f, 1f)
             val energy = when (clip.sfxWaveStyle) {
-                SfxWaveStyle.BOOM_IMPACT, SfxWaveStyle.EXPLOSION, SfxWaveStyle.THUNDER ->
+                SfxWaveStyle.BOOM_IMPACT, SfxWaveStyle.EXPLOSION, SfxWaveStyle.THUNDER,
+                SfxWaveStyle.SUB_DROP, SfxWaveStyle.REVERB_HIT, SfxWaveStyle.BEAT_STOMP,
+                SfxWaveStyle.CINEMATIC_BRAAM, SfxWaveStyle.CAMERA_FLASH, SfxWaveStyle.GLASS_SHATTER,
+                SfxWaveStyle.WATER_SPLASH ->
                     ((1f - p * 0.72f) * (0.55f + rng.nextFloat() * 0.45f))
-                SfxWaveStyle.BASS_RISER ->
-                    ((0.25f + p * 0.75f) * (0.65f + rng.nextFloat() * 0.35f))
+                SfxWaveStyle.BASS_RISER, SfxWaveStyle.REVERSE_WHOOSH ->
+                    ((0.20f + p * 0.80f) * (0.65f + rng.nextFloat() * 0.35f))
+                SfxWaveStyle.HEARTBEAT -> {
+                    val pulse = if (p in 0.1f..0.28f || p in 0.42f..0.60f) 0.92f else 0.18f
+                    pulse * (0.75f + rng.nextFloat() * 0.25f)
+                }
+                SfxWaveStyle.CLOCK_TICK -> {
+                    val tick = if (i % 4 == 0) 0.88f else 0.16f
+                    tick * (0.85f + rng.nextFloat() * 0.15f)
+                }
+                SfxWaveStyle.VINYL_CRACKLE, SfxWaveStyle.FIRE_CRACKLE ->
+                    if (rng.nextFloat() > 0.76f) 0.82f else 0.24f + rng.nextFloat() * 0.22f
+                SfxWaveStyle.SPARKLE_MAGIC ->
+                    (0.45f + 0.55f * ((sin(p * Math.PI * 5.0).toFloat() + 1f) * 0.5f)) * (1f - p * 0.3f)
+                SfxWaveStyle.SWOOSH_DEEP ->
+                    (0.28f + 0.72f * env * env) * (0.75f + rng.nextFloat() * 0.25f)
                 else -> (0.35f + rng.nextFloat() * 0.65f) * (0.45f + 0.55f * env)
             }
             (energy * volScale).coerceIn(0.14f, 1.0f)
+        }
+    }
+
+    /**
+     * Real energy-flux beat onset detector on mono PCM16 audio.
+     * Returns ascending beat timestamps in milliseconds separated by at least [minGapMs].
+     */
+    fun detectBeatTimestampsMs(
+        pcm: ShortArray,
+        sampleRate: Int = 22050,
+        minGapMs: Long = 260L,
+        sensitivity: Float = 1.45f
+    ): List<Long> {
+        if (pcm.isEmpty() || sampleRate <= 0) return emptyList()
+        val windowSamples = (sampleRate * 0.025).toInt().coerceAtLeast(64)
+        val hopSamples = (windowSamples / 2).coerceAtLeast(32)
+        val frameCount = ((pcm.size - windowSamples) / hopSamples) + 1
+        if (frameCount <= 3) return emptyList()
+
+        val energies = DoubleArray(frameCount)
+        for (f in 0 until frameCount) {
+            val start = f * hopSamples
+            var sumSq = 0.0
+            for (i in 0 until windowSamples) {
+                val s = pcm[start + i] / 32768.0
+                sumSq += s * s
+            }
+            energies[f] = kotlin.math.sqrt(sumSq / windowSamples)
+        }
+
+        val flux = DoubleArray(frameCount)
+        for (f in 1 until frameCount) {
+            val diff = energies[f] - energies[f - 1]
+            flux[f] = if (diff > 0.0) diff else 0.0
+        }
+
+        val historyFrames = 24
+        val beats = mutableListOf<Long>()
+        var lastBeatMs = -minGapMs
+        for (f in 2 until frameCount - 1) {
+            val from = (f - historyFrames).coerceAtLeast(0)
+            var sum = 0.0
+            for (k in from until f) sum += flux[k]
+            val localMean = sum / (f - from).coerceAtLeast(1)
+            val threshold = (localMean * sensitivity.coerceIn(1.1f, 3.0f)).coerceAtLeast(0.025)
+            val isLocalPeak = flux[f] > flux[f - 1] && flux[f] >= flux[f + 1] && flux[f] > threshold
+            if (isLocalPeak) {
+                val tMs = ((f.toLong() * hopSamples) * 1000L) / sampleRate
+                if (tMs - lastBeatMs >= minGapMs) {
+                    beats.add(tMs)
+                    lastBeatMs = tMs
+                }
+            }
+        }
+        return beats
+    }
+
+    /**
+     * Extracts the first audio track from a local video file/URI using [android.media.MediaExtractor]
+     * + [MediaCodec], writing mono/stereo 16-bit PCM into [outputWavFile].
+     * Returns pair of (outputWavFile, durationMs) or failure if the video has no audio track.
+     */
+    fun extractAudioFromVideoToWav(
+        context: android.content.Context,
+        sourcePathOrUri: String,
+        outputWavFile: java.io.File,
+        maxDurationMs: Long = 180_000L
+    ): Result<Pair<java.io.File, Long>> = runCatching {
+        val extractor = android.media.MediaExtractor()
+        var decoder: MediaCodec? = null
+        try {
+            if (sourcePathOrUri.startsWith("content://") || sourcePathOrUri.startsWith("file://")) {
+                extractor.setDataSource(context.applicationContext, android.net.Uri.parse(sourcePathOrUri), null)
+            } else {
+                extractor.setDataSource(sourcePathOrUri)
+            }
+            var audioTrackIdx = -1
+            var audioFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    audioFormat = fmt
+                    break
+                }
+            }
+            require(audioTrackIdx >= 0 && audioFormat != null) { "هذا الفيديو لا يحتوي على مسار صوتي قابل للاستخراج." }
+            extractor.selectTrack(audioTrackIdx)
+            val mime = audioFormat.getString(MediaFormat.KEY_MIME)!!
+            val sampleRate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 96000)
+            val channels = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+            val dec = MediaCodec.createDecoderByType(mime)
+            decoder = dec
+            dec.configure(audioFormat, null, null, 0)
+            dec.start()
+
+            val pcmOut = java.io.ByteArrayOutputStream()
+            val maxBytes = (sampleRate.toLong() * channels * 2L * maxDurationMs / 1000L).coerceAtMost(48L * 1024L * 1024L)
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var guard = 0
+            while (!outputDone && pcmOut.size() < maxBytes && guard++ < 40_000) {
+                if (!inputDone) {
+                    val inIdx = dec.dequeueInputBuffer(8_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = dec.getInputBuffer(inIdx)
+                        val size = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                        if (size < 0) {
+                            dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            dec.queueInputBuffer(inIdx, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val outIdx = dec.dequeueOutputBuffer(info, 8_000L)
+                if (outIdx >= 0) {
+                    val outBuf = dec.getOutputBuffer(outIdx)
+                    if (info.size > 0 && outBuf != null) {
+                        val chunk = ByteArray(info.size)
+                        outBuf.position(info.offset)
+                        outBuf.get(chunk)
+                        val remaining = (maxBytes - pcmOut.size()).toInt().coerceAtLeast(0)
+                        if (remaining > 0) pcmOut.write(chunk, 0, minOf(chunk.size, remaining))
+                    }
+                    dec.releaseOutputBuffer(outIdx, false)
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+                }
+            }
+            val rawPcm = pcmOut.toByteArray()
+            require(rawPcm.size >= 400) { "تعذّر فك تشفير الصوت من هذا الفيديو." }
+            outputWavFile.parentFile?.mkdirs()
+            writePcm16Wav(outputWavFile, rawPcm, sampleRate, channels)
+            val durMs = ((rawPcm.size.toLong() / (channels * 2L)) * 1000L) / sampleRate
+            outputWavFile to durMs.coerceAtLeast(300L)
+        } finally {
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    fun writePcm16Wav(file: java.io.File, pcmBytes: ByteArray, sampleRate: Int, channels: Int) {
+        val byteRate = sampleRate * channels * 2
+        val totalDataLen = pcmBytes.size + 36
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(totalDataLen)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1) // PCM
+            putShort(channels.toShort())
+            putInt(sampleRate)
+            putInt(byteRate)
+            putShort((channels * 2).toShort())
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(pcmBytes.size)
+        }.array()
+        file.outputStream().use { out ->
+            out.write(header)
+            out.write(pcmBytes)
         }
     }
 }

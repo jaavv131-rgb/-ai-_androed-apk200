@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ربط تطبيق Sham AI</title>
+  <style>
+    :root {
+      --bg: #050706;
+      --surface: #0d1310;
+      --surface-2: #121b17;
+      --emerald: #00e676;
+      --emerald-bright: #5cffaa;
+      --emerald-dim: rgba(0, 230, 118, 0.22);
+      --text: #eef3f0;
+      --muted: #9aaea3;
+      --warn: #ffb74d;
+      --err: #ff5252;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top, rgba(0, 230, 118, 0.14), transparent 55%), var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface);
+      border: 1px solid var(--emerald-dim);
+      border-radius: 22px;
+      padding: 28px 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(0, 230, 118, 0.12);
+      border: 1px solid var(--emerald-dim);
+      color: var(--emerald-bright);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--text);
+    }
+    p.sub {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    .account-box {
+      background: var(--surface-2);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .account-box .meta { font-size: 13px; color: var(--muted); }
+    .account-box .name { font-weight: 700; color: var(--text); }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--emerald-bright);
+      margin-bottom: 8px;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 15px 14px;
+      border-radius: 14px;
+      border: 1.5px solid var(--emerald-dim);
+      background: var(--surface-2);
+      color: var(--emerald-bright);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      text-align: center;
+      direction: ltr;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    input[type="text"]:focus {
+      border-color: var(--emerald);
+      box-shadow: 0 0 0 3px rgba(0, 230, 118, 0.18);
+    }
+    button {
+      width: 100%;
+      min-height: 48px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.1s ease;
+    }
+    button:active { transform: scale(0.99); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--emerald), var(--emerald-bright));
+      color: #041009;
+      margin-top: 14px;
+    }
+    .btn-outline {
+      background: transparent;
+      color: var(--emerald-bright);
+      border: 1px solid var(--emerald-dim);
+      padding: 8px 14px;
+      width: auto;
+      min-height: 40px;
+      font-size: 13px;
+    }
+    .status {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      display: none;
+    }
+    .status.show { display: block; }
+    .status.info { background: rgba(0, 230, 118, 0.1); border: 1px solid var(--emerald-dim); color: var(--emerald-bright); }
+    .status.warn { background: rgba(255, 183, 77, 0.1); border: 1px solid rgba(255, 183, 77, 0.35); color: var(--warn); }
+    .status.err { background: rgba(255, 82, 82, 0.1); border: 1px solid rgba(255, 82, 82, 0.35); color: var(--err); }
+    .note {
+      margin-top: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.65;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding-top: 14px;
+    }
+    .app-link {
+      color: var(--emerald-bright);
+      text-decoration: none;
+      font-weight: 700;
+    }
+  </style>
+  <!--
+    IMPORTANT: Inject your Firebase Web App config from your site's own server/build config.
+    NEVER commit real API keys or secrets into public source control if restricted.
+    Leave these placeholders empty in this template and override window.SHAM_FIREBASE_CONFIG
+    before the module script runs.
+  -->
+  <script>
+    window.SHAM_FIREBASE_CONFIG = window.SHAM_FIREBASE_CONFIG || {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      appId: ""
+    };
+    window.SHAM_FIRESTORE_DATABASE_ID = window.SHAM_FIRESTORE_DATABASE_ID || "ai-studio-android-shamai-cb500bf3-8086-41d9-8b23-340797ef915f";
+    window.SHAM_REDIRECT_URL = window.SHAM_REDIRECT_URL || "/account";
+  </script>
+</head>
+<body>
+  <main class="card">
+    <div class="badge"><span class="dot"></span> SHAM AI • ربط آمن ومؤقت</div>
+    <h1>ربط تطبيق Sham AI</h1>
+    <p class="sub">
+      افتح تطبيق Sham AI على هاتفك ← <strong>الإعدادات</strong> ← <strong>ربط موقع Sham AI</strong>
+      ← اضغط <strong>إنشاء رمز ربط</strong> ثم أدخل الرمز هنا خلال 10 دقائق.
+    </p>
+
+    <div class="account-box">
+      <div class="meta">
+        <div id="authLabel">غير مسجّل الدخول على الموقع</div>
+        <div id="authName" class="name">—</div>
+      </div>
+      <button id="authBtn" class="btn-outline" type="button">تسجيل الدخول</button>
+    </div>
+
+    <form id="linkForm" novalidate>
+      <label for="codeInput">رمز الربط (صالح لاستخدام واحد)</label>
+      <input
+        id="codeInput"
+        name="code"
+        type="text"
+        autocomplete="one-time-code"
+        spellcheck="false"
+        maxlength="24"
+        placeholder="SHAM-XXXXX-XXXXX-XXXXX"
+        required
+      />
+      <button id="submitBtn" class="btn-primary" type="submit">تأكيد الربط</button>
+    </form>
+
+    <div id="statusBox" class="status" role="status" aria-live="polite"></div>
+
+    <p class="note">
+      يتم حساب التجزئة المشفّرة <strong>SHA-256</strong> محلياً داخل متصفحك قبل التحقق، ولا يُخزَّن الرمز الأصلي أو أي كلمة مرور.
+      <br />
+      هل أنت على الهاتف؟ <a class="app-link" href="shamai://link">افتح صفحة الربط في التطبيق</a>
+    </p>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      onSnapshot,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const cfg = window.SHAM_FIREBASE_CONFIG || {};
+    const dbId = window.SHAM_FIRESTORE_DATABASE_ID;
+    const redirectUrl = window.SHAM_REDIRECT_URL || "/account";
+
+    const authLabel = document.getElementById("authLabel");
+    const authName = document.getElementById("authName");
+    const authBtn = document.getElementById("authBtn");
+    const codeInput = document.getElementById("codeInput");
+    const submitBtn = document.getElementById("submitBtn");
+    const statusBox = document.getElementById("statusBox");
+    const linkForm = document.getElementById("linkForm");
+
+    let activeUnsub = null;
+    let currentUser = null;
+
+    function showStatus(kind, msg) {
+      statusBox.className = `status show ${kind}`;
+      statusBox.textContent = msg;
+    }
+
+    function normalizeCode(raw) {
+      const upper = String(raw || "").trim().toUpperCase();
+      const compact = upper.replace(/[^A-Z0-9]/g, "");
+      const body = compact.startsWith("SHAM") ? compact.slice(4) : compact;
+      if (body.length !== 15) return upper.replace(/\s+/g, "");
+      return `SHAM-${body.slice(0, 5)}-${body.slice(5, 10)}-${body.slice(10, 15)}`;
+    }
+
+    function isValidCode(code) {
+      return /^SHAM-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$/.test(code);
+    }
+
+    async function sha256Hex(text) {
+      const bytes = new TextEncoder().encode(text);
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+
+    function safeDeviceLabel() {
+      const ua = navigator.userAgent || "";
+      if (/Android/i.test(ua)) return "متصفح Android";
+      if (/iPhone|iPad/i.test(ua)) return "متصفح iOS";
+      if (/Windows/i.test(ua)) return "متصفح Windows";
+      if (/Mac OS X/i.test(ua)) return "متصفح macOS";
+      if (/Linux/i.test(ua)) return "متصفح Linux";
+      return "متصفح موقع Sham AI";
+    }
+
+    if (!cfg.apiKey || !cfg.projectId || !cfg.appId || !cfg.authDomain) {
+      authBtn.disabled = true;
+      submitBtn.disabled = true;
+      showStatus(
+        "warn",
+        "إعدادات Firebase Web غير مهيأة في هذه الصفحة بعد. يرجى تزويد window.SHAM_FIREBASE_CONFIG كما هو موضح في README.md."
+      );
+      throw new Error("Missing SHAM_FIREBASE_CONFIG");
+    }
+
+    const app = initializeApp(cfg);
+    const auth = getAuth(app);
+    const db = getFirestore(app, dbId);
+    const provider = new GoogleAuthProvider();
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      if (user) {
+        authLabel.textContent = "مسجّل الدخول عبر Google";
+        authName.textContent = user.displayName || "مستخدم شام";
+        authBtn.textContent = "تسجيل الخروج";
+        submitBtn.disabled = false;
+      } else {
+        authLabel.textContent = "يرجى تسجيل الدخول أولاً";
+        authName.textContent = "غير مسجّل الدخول";
+        authBtn.textContent = "تسجيل الدخول";
+        submitBtn.disabled = true;
+      }
+    });
+
+    authBtn.addEventListener("click", async () => {
+      try {
+        if (currentUser) {
+          await signOut(auth);
+          showStatus("info", "تم تسجيل الخروج من الموقع.");
+        } else {
+          await signInWithPopup(auth, provider);
+          statusBox.className = "status";
+        }
+      } catch (err) {
+        showStatus("err", "تعذر إتمام تسجيل الدخول بحساب Google. حاول مرة أخرى.");
+      }
+    });
+
+    linkForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (activeUnsub) {
+        activeUnsub();
+        activeUnsub = null;
+      }
+      if (!currentUser) {
+        showStatus("warn", "يرجى تسجيل الدخول بحساب Google أولاً قبل تأكيد الربط.");
+        return;
+      }
+      const normalized = normalizeCode(codeInput.value);
+      codeInput.value = normalized;
+      if (!isValidCode(normalized)) {
+        showStatus("err", "صيغة الرمز غير صحيحة. يجب أن يكون بالشكل SHAM-XXXXX-XXXXX-XXXXX.");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      showStatus("info", "جارٍ التحقق من رمز الربط بأمان…");
+
+      try {
+        const codeHash = await sha256Hex(normalized);
+        const codeRef = doc(db, "web_link_codes", codeHash);
+        const snap = await getDoc(codeRef);
+
+        if (!snap.exists()) {
+          showStatus("err", "الرمز غير صالح أو منتهي الصلاحية أو مستخدم مسبقاً.");
+          submitBtn.disabled = false;
+          return;
+        }
+
+        const data = snap.data();
+        const expiresMs = data.expiresAt && typeof data.expiresAt.toMillis === "function"
+          ? data.expiresAt.toMillis()
+          : 0;
+
+        if (data.status === "revoked") {
+          showStatus("err", "تم إلغاء هذا الرمز من التطبيق. أنشئ رمزاً جديداً.");
+          submitBtn.disabled = false;
+          return;
+        }
+        if (data.status === "consumed" || data.status === "awaiting_consent") {
+          showStatus("err", "تم استخدام هذا الرمز مسبقاً ولا يمكن إعادة استخدامه.");
+          submitBtn.disabled = false;
+          return;
+        }
+        if (expiresMs <= Date.now()) {
+          showStatus("err", "انتهت صلاحية الرمز (10 دقائق). أنشئ رمزاً جديداً من التطبيق.");
+          submitBtn.disabled = false;
+          return;
+        }
+
+        const deviceLabel = safeDeviceLabel();
+        const myName = (currentUser.displayName || "مستخدم شام").slice(0, 80);
+
+        if (data.ownerUid === currentUser.uid) {
+          // Same account: immediate single-use redemption + create linked_web_sessions doc
+          await updateDoc(codeRef, {
+            status: "consumed",
+            claimedByUid: currentUser.uid,
+            claimedDisplayName: myName,
+            claimedDeviceLabel: deviceLabel,
+            consumedAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+
+          const sessionId = `web_${currentUser.uid.slice(0, 40)}_${codeHash.slice(0, 8)}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+          await setDoc(doc(db, "users", currentUser.uid, "linked_web_sessions", sessionId), {
+            userId: currentUser.uid,
+            sessionId,
+            linkedUid: currentUser.uid,
+            linkedDisplayName: myName,
+            deviceLabel,
+            codeHash,
+            status: "active",
+            sameAccount: true,
+            linkedAt: serverTimestamp(),
+            lastSyncAt: serverTimestamp()
+          });
+
+          showStatus(
+            "info",
+            `تم الربط بنجاح بحساب «${data.ownerDisplayName || myName}»! أصبحت المحادثات والذاكرة والإعدادات موحدة. جارٍ التوجيه…`
+          );
+          setTimeout(() => {
+            window.location.assign(redirectUrl);
+          }, 1600);
+        } else {
+          // Different account: require explicit owner consent inside the Android app
+          await updateDoc(codeRef, {
+            status: "awaiting_consent",
+            requiresConsent: true,
+            claimedByUid: currentUser.uid,
+            claimedDisplayName: myName,
+            claimedDeviceLabel: deviceLabel,
+            updatedAt: serverTimestamp()
+          });
+
+          showStatus(
+            "warn",
+            `هذا الحساب مختلف عن حساب التطبيق («${data.ownerDisplayName || "مستخدم شام"}»). تم إرسال طلب موافقة صريحة إلى تطبيق Sham AI — افتح التطبيق واضغط «موافقة وربط».`
+          );
+
+          activeUnsub = onSnapshot(codeRef, (nextSnap) => {
+            const next = nextSnap.data();
+            if (!next) return;
+            if (next.status === "consumed") {
+              if (activeUnsub) activeUnsub();
+              showStatus(
+                "info",
+                `تمت موافقة صاحب حساب التطبيق («${next.ownerDisplayName || "مستخدم شام"}») على الربط! ملاحظة أمان: لفتح المحادثات والذاكرة الخاصة مباشرة دون سيرفر وسيط، سجّل الدخول على الموقع بنفس حساب Google.`
+              );
+              submitBtn.disabled = false;
+            } else if (next.status === "revoked") {
+              if (activeUnsub) activeUnsub();
+              showStatus("err", "تم رفض طلب الربط من داخل تطبيق Sham AI.");
+              submitBtn.disabled = false;
+            }
+          });
+        }
+      } catch (err) {
+        showStatus("err", "الرمز غير صالح أو منتهي الصلاحية أو مستخدم مسبقاً.");
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

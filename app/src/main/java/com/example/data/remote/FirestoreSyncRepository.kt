@@ -73,6 +73,7 @@ class FirestoreSyncRepository(
         val path = "users/$uid/conversations"
         emitAll(
             db.collection("users").document(uid).collection("conversations")
+                .limit(50)
                 .snapshots()
                 .map { snap -> snap.toObjects(SyncedConversationDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
@@ -196,6 +197,37 @@ class FirestoreSyncRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
+        }
+    }
+
+    suspend fun pullRemoteConversations(userId: String): List<Pair<SyncedConversationDto, List<SyncedMessageDto>>> {
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        if (uid != userId) return emptyList()
+        val path = "users/$uid/conversations"
+        return try {
+            val convSnap = db.collection("users").document(uid)
+                .collection("conversations")
+                .limit(40)
+                .get()
+                .await()
+            val results = mutableListOf<Pair<SyncedConversationDto, List<SyncedMessageDto>>>()
+            for (doc in convSnap.documents) {
+                val conv = doc.toObject(SyncedConversationDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: continue
+                val msgSnap = doc.reference.collection("messages")
+                    .limit(60)
+                    .get()
+                    .await()
+                val msgs = msgSnap.toObjects(SyncedMessageDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                results.add(conv to msgs)
+            }
+            results
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            emptyList()
         }
     }
 

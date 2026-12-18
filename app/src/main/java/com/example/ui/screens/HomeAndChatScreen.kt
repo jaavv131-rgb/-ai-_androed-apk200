@@ -124,9 +124,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ai.ShamModelTier
 import com.example.data.local.MessageEntity
+import com.example.sync.OfflineSyncManager
 import com.example.ui.components.AnimatedBrandWatermark
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.components.ShamUnifiedIcon
+import com.example.ui.components.SyncStatusBanner
 import com.example.ui.components.SyrianIndependenceFlag
 import com.example.ui.components.WatermarkVariant
 import com.example.ui.theme.ArabicFontOption
@@ -159,6 +161,7 @@ fun HomeAndChatScreen(
     viewModel: MainAppViewModel,
     onNavigate: (String) -> Unit,
     onOpenUrlInBrowser: (String) -> Unit,
+    syncManager: OfflineSyncManager? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -512,6 +515,10 @@ fun HomeAndChatScreen(
             }
 
             HorizontalDivider(thickness = 0.6.dp, color = ShamSurfaceElevated)
+            SyncStatusBanner(
+                syncManager = syncManager,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
 
             // Main Chat Content or Clean Welcome State (Responsive bubble max width)
             BoxWithConstraints(
@@ -791,13 +798,25 @@ fun HomeAndChatScreen(
                                             contentScale = ContentScale.Fit
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            TextButton(onClick = {
-                                                scope.launch {
-                                                    val file = MediaStudioProcessor.saveBitmapToFile(context, bmp)
-                                                    DocumentProcessor.shareFile(context, file, "image/png")
-                                                }
-                                            }) {
-                                                Text("مشاركة وحفظ")
+                                            TextButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        val file = MediaStudioProcessor.saveBitmapToFile(context, bmp)
+                                                        DocumentProcessor.shareFile(context, file, "image/png")
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("chat_generated_image_share_btn")
+                                            ) {
+                                                Text("حفظ ومشاركة")
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.attachGeneratedImageForReEdit(bmp)
+                                                    showImageGenDialog = true
+                                                },
+                                                modifier = Modifier.testTag("chat_generated_image_reedit_btn")
+                                            ) {
+                                                Text("إعادة تعديل")
                                             }
                                             TextButton(onClick = { viewModel.clearGeneratedChatImage() }) {
                                                 Text("إخفاء")
@@ -1208,14 +1227,29 @@ fun HomeAndChatScreen(
     if (showImageGenDialog) {
         AlertDialog(
             onDismissRequest = { showImageGenDialog = false },
-            title = { Text("توليد صورة داخل المحادثة") },
+            title = {
+                Text(if (pendingBitmaps.isNotEmpty()) "تعديل الصورة المرفقة بالذكاء الاصطناعي" else "توليد صورة داخل المحادثة")
+            },
             text = {
-                OutlinedTextField(
-                    value = imagePromptBuffer,
-                    onValueChange = { imagePromptBuffer = it },
-                    placeholder = { Text("صف الصورة التي تريد إنشاءها…") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (pendingBitmaps.isNotEmpty()) {
+                            "يعمل عبر الإنترنت فقط. سيتم استخدام أول صورة مرفقة كمرجع للتعديل."
+                        } else {
+                            "يعمل عبر الإنترنت فقط. يمكنك إرفاق صورة أولاً لتعديلها. (توليد الفيديو بالذكاء الاصطناعي غير مدعوم حالياً في هذه النسخة.)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShamSilverMuted
+                    )
+                    OutlinedTextField(
+                        value = imagePromptBuffer,
+                        onValueChange = { imagePromptBuffer = it },
+                        placeholder = {
+                            Text(if (pendingBitmaps.isNotEmpty()) "صف التعديل المطلوب على الصورة…" else "صف الصورة التي تريد إنشاءها…")
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {

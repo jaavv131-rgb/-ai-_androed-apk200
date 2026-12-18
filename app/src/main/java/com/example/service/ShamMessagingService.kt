@@ -19,6 +19,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
+import com.example.data.remote.COLLECTION_LOGIN_REQUESTS
+import com.example.data.remote.LoginApprovalStatus
+import com.example.data.remote.isPlatformOwnerEmail
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
@@ -37,6 +40,7 @@ import java.util.concurrent.TimeUnit
 object ShamNotificationHelper {
     const val CHANNEL_CHAT = "sham_chat_messages"
     const val CHANNEL_SUPPORT = "sham_support_updates"
+    const val CHANNEL_LOGIN_APPROVALS = "sham_login_approvals"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -58,8 +62,17 @@ object ShamNotificationHelper {
             description = "إشعارات ردود الدعم الفني والبلاغات"
         }
 
+        val loginApprovalsChannel = NotificationChannel(
+            CHANNEL_LOGIN_APPROVALS,
+            context.getString(R.string.login_approvals_channel_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "تنبيهات المطوّر عند وصول طلب تسجيل دخول جديد"
+        }
+
         nm.createNotificationChannel(chatChannel)
         nm.createNotificationChannel(supportChannel)
+        nm.createNotificationChannel(loginApprovalsChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -77,7 +90,8 @@ object ShamNotificationHelper {
         notificationId: Int,
         title: String,
         body: String,
-        targetRoute: String = "sham_chat"
+        targetRoute: String = "sham_chat",
+        adminTab: String? = null
     ) {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return
@@ -85,6 +99,9 @@ object ShamNotificationHelper {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("sham_target_route", targetRoute)
+            if (!adminTab.isNullOrBlank()) {
+                putExtra("sham_admin_tab", adminTab)
+            }
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -159,6 +176,46 @@ object ShamNotificationHelper {
             rawTitle to rawBody
         }
     }
+
+    /**
+     * Posts a local high-priority notification for each unseen pending login request (developer only).
+     * Each tuple is (uid, displayName, email). Deduplicated via SharedPreferences.
+     */
+    fun notifyNewPendingLoginRequests(
+        context: Context,
+        ownerUid: String,
+        pendingRequests: List<Triple<String, String, String>>
+    ) {
+        if (ownerUid.isBlank()) return
+        val prefs = context.applicationContext
+            .getSharedPreferences("sham_notify_prefs", Context.MODE_PRIVATE)
+        val key = "notified_login_reqs_$ownerUid"
+        val seen = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val activeIds = pendingRequests.map { it.first }.filter { it.isNotBlank() }.toSet()
+        val newlyArrived = pendingRequests.filter { it.first.isNotBlank() && it.first !in seen }
+
+        newlyArrived.forEach { (reqUid, displayName, email) ->
+            val label = displayName.ifBlank { email.ifBlank { "مستخدم جديد" } }
+            val body = if (email.isNotBlank() && !label.equals(email, ignoreCase = true)) {
+                "يرغب $label ($email) في تسجيل الدخول إلى Sham AI."
+            } else {
+                "يرغب $label في تسجيل الدخول إلى Sham AI."
+            }
+            showNotification(
+                context = context,
+                channelId = CHANNEL_LOGIN_APPROVALS,
+                notificationId = ("login_req_$reqUid").hashCode(),
+                title = "طلب تسجيل دخول جديد",
+                body = body,
+                targetRoute = "admin_panel",
+                adminTab = "login_requests"
+            )
+            seen.add(reqUid)
+        }
+        // Keep only still-pending UIDs so preferences remain compact (requests cannot re-enter pending).
+        seen.retainAll(activeIds)
+        prefs.edit().putStringSet(key, seen).apply()
+    }
 }
 
 class ShamMessagingService : FirebaseMessagingService() {
@@ -193,10 +250,10 @@ class ShamMessagingService : FirebaseMessagingService() {
         val kind = data["kind"] ?: "chat"
         val rawTitle = message.notification?.title ?: data["title"] ?: "Sham AI"
         val rawBody = message.notification?.body ?: data["body"] ?: "لديك إشعار جديد"
-        val channel = if (kind == "support" || kind == "report") {
-            ShamNotificationHelper.CHANNEL_SUPPORT
-        } else {
-            ShamNotificationHelper.CHANNEL_CHAT
+        val channel = when (kind) {
+            "login_request" -> ShamNotificationHelper.CHANNEL_LOGIN_APPROVALS
+            "support", "report" -> ShamNotificationHelper.CHANNEL_SUPPORT
+            else -> ShamNotificationHelper.CHANNEL_CHAT
         }
         val (title, body) = if (channel == ShamNotificationHelper.CHANNEL_CHAT) {
             ShamNotificationHelper.formatChatNotificationContent(
@@ -208,17 +265,20 @@ class ShamMessagingService : FirebaseMessagingService() {
             rawTitle to rawBody
         }
         val route = when (kind) {
+            "login_request" -> "admin_panel"
             "support" -> "support_center"
             "report" -> "reports"
             else -> "sham_chat"
         }
+        val adminTab = if (kind == "login_request") "login_requests" else null
         ShamNotificationHelper.showNotification(
             context = applicationContext,
             channelId = channel,
             notificationId = (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
             title = title,
             body = body,
-            targetRoute = route
+            targetRoute = route,
+            adminTab = adminTab
         )
     }
 }
@@ -228,13 +288,38 @@ class ShamNotificationSyncWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
+        val user = Firebase.auth.currentUser ?: return Result.success()
+        val uid = user.uid
+        val isOwner = isPlatformOwnerEmail(user.email, user.isEmailVerified)
         val prefs = applicationContext.getSharedPreferences("sham_notify_prefs", Context.MODE_PRIVATE)
         val lastCheckMs = prefs.getLong("last_sync_ms_$uid", 0L)
         val hidePreview = ShamNotificationHelper.isNotificationPreviewHidden(applicationContext)
         val nowMs = System.currentTimeMillis()
         return try {
             val db = FirebaseFirestore.getInstance(applicationContext.getString(R.string.firestore_database_id))
+
+            // Enforce approval gate before querying any protected collections
+            if (!isOwner) {
+                val approvalSnap = db.collection(COLLECTION_LOGIN_REQUESTS).document(uid).get().await()
+                if (!approvalSnap.exists() || approvalSnap.getString("status") != LoginApprovalStatus.APPROVED.key) {
+                    return Result.success()
+                }
+            } else {
+                // 0. Check new pending login approval requests for primary developer
+                val pendingSnap = db.collection(COLLECTION_LOGIN_REQUESTS)
+                    .whereEqualTo("status", LoginApprovalStatus.PENDING.key)
+                    .limit(50)
+                    .get()
+                    .await()
+                val pendingTriples = pendingSnap.documents.map { doc ->
+                    Triple(
+                        doc.getString("userId") ?: doc.id,
+                        doc.getString("displayName").orEmpty(),
+                        doc.getString("email").orEmpty()
+                    )
+                }
+                ShamNotificationHelper.notifyNewPendingLoginRequests(applicationContext, uid, pendingTriples)
+            }
 
             // 1. Check new Sham Chat activity from other users
             val chats = db.collection("sham_chats")

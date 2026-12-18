@@ -93,7 +93,8 @@ class EffectsLibraryRepository(context: Context) {
                                         speed = l.optDouble("speed", 1.0).toFloat(),
                                         tintColorHex = l.optLong("tintColorHex", 0xFF10B981L),
                                         directionDeg = l.optDouble("directionDeg", 0.0).toFloat(),
-                                        durationMs = l.optLong("durationMs", 3000L)
+                                        durationMs = l.optLong("durationMs", 3000L),
+                                        reversed = l.optBoolean("reversed", false)
                                     ),
                                     isVisible = l.optBoolean("isVisible", true),
                                     opacity = l.optDouble("opacity", 1.0).toFloat()
@@ -150,6 +151,7 @@ class EffectsLibraryRepository(context: Context) {
                             put("tintColorHex", l.tweaks.tintColorHex)
                             put("directionDeg", l.tweaks.directionDeg.toDouble())
                             put("durationMs", l.tweaks.durationMs)
+                            put("reversed", l.tweaks.reversed)
                             put("isVisible", l.isVisible)
                             put("opacity", l.opacity.toDouble())
                         })
@@ -234,6 +236,37 @@ class EffectsLibraryRepository(context: Context) {
         val cached = File(cacheDir, "${preset.id}.wav")
         if (cached.exists()) return@withContext cached
         cachePresetOffline(preset).getOrThrow()
+    }
+
+    /**
+     * Returns or synthesizes a cached WAV for a preset's paired audio effect (or primary SFX).
+     */
+    suspend fun getOrCreatePairedSfxFile(preset: EffectPreset): File? = withContext(Dispatchers.IO) {
+        if (preset.sfxWaveStyle != null) {
+            return@withContext runCatching { getOrCreateAudioSfxFile(preset) }.getOrNull()
+        }
+        val style = preset.pairedSfxStyle ?: return@withContext null
+        val pitchBucket = (preset.pairedSfxPitch.coerceIn(0.6f, 1.8f) * 100f).toInt()
+        val cached = File(cacheDir, "paired_${style.key}_p${pitchBucket}.wav")
+        if (cached.exists()) return@withContext cached
+        runCatching {
+            val durMs = when (style) {
+                SfxWaveStyle.CAMERA_FLASH, SfxWaveStyle.SHUTTER_CLICK, SfxWaveStyle.UI_CLICK,
+                SfxWaveStyle.BEAT_SNAP, SfxWaveStyle.CARTOON_POP -> 420L
+                SfxWaveStyle.WHOOSH, SfxWaveStyle.REVERSE_WHOOSH, SfxWaveStyle.FAST_SWISH,
+                SfxWaveStyle.SWOOSH_DEEP, SfxWaveStyle.GLITCH_SPARK -> 680L
+                else -> 880L
+            }
+            val pcm = synthesizeSfxPcm(
+                style = style,
+                durationMs = durMs,
+                sampleRate = 22050,
+                pitchFactor = preset.pairedSfxPitch.toDouble().coerceIn(0.6, 1.8),
+                echoEnabled = false
+            )
+            writeWavFile(cached, pcm, sampleRate = 22050)
+            cached
+        }.getOrNull()
     }
 
     suspend fun loadDownloadedPackKeys(): Set<String> = withContext(Dispatchers.IO) {
@@ -851,7 +884,8 @@ class EffectsLibraryRepository(context: Context) {
                                 speed = o.optDouble("speed", 1.0).toFloat(),
                                 tintColorHex = o.optLong("tintColorHex", 0xFF10B981L),
                                 directionDeg = o.optDouble("directionDeg", 0.0).toFloat(),
-                                durationMs = o.optLong("durationMs", 3000L)
+                                durationMs = o.optLong("durationMs", 3000L),
+                                reversed = o.optBoolean("reversed", false)
                             ),
                             sfxWaveStyle = o.optString("sfxWaveStyle").takeIf { it.isNotBlank() }?.let { SfxWaveStyle.fromKey(it) },
                             isCustom = true,
@@ -880,6 +914,7 @@ class EffectsLibraryRepository(context: Context) {
                 put("tintColorHex", p.defaultTweaks.tintColorHex)
                 put("directionDeg", p.defaultTweaks.directionDeg.toDouble())
                 put("durationMs", p.defaultTweaks.durationMs)
+                put("reversed", p.defaultTweaks.reversed)
                 p.sfxWaveStyle?.let { put("sfxWaveStyle", it.key) }
                 put("customAssetPath", p.customAssetPath)
                 put("isOfficialImported", p.isOfficialImported)
@@ -998,12 +1033,119 @@ class EffectsLibraryRepository(context: Context) {
                     val burst = sin(2.0 * PI * 1046.5 * pitch * t) * exp(-t * 9.0)
                     burst * 0.8
                 }
+                SfxWaveStyle.REVERSE_WHOOSH -> {
+                    val rp = 1.0 - p
+                    val env = sin(PI * rp * 0.5) * (0.25 + 0.75 * p * p)
+                    val sweep = sin(2.0 * PI * (110.0 + 1050.0 * p * p) * pitch * t) * 0.40
+                    (white * 0.42 + sweep) * env
+                }
+                SfxWaveStyle.SUB_DROP -> {
+                    val freq = (115.0 * exp(-t * 2.8) + 28.0) * pitch
+                    sin(2.0 * PI * freq * t) * exp(-t * 2.1) * 0.95
+                }
+                SfxWaveStyle.REVERB_HIT -> {
+                    val punch = sin(2.0 * PI * (180.0 * exp(-t * 8.0) + 52.0) * pitch * t) * exp(-t * 4.5)
+                    (punch * 0.8 + lpState * 1.4 * exp(-t * 3.0))
+                }
+                SfxWaveStyle.BEAT_STOMP -> {
+                    val env = exp(-t * 11.0)
+                    val freq = (165.0 * exp(-t * 14.0) + 46.0) * pitch
+                    (sin(2.0 * PI * freq * t) * 0.9 + white * 0.25 * exp(-t * 55.0)) * env
+                }
+                SfxWaveStyle.BEAT_SNAP -> {
+                    val env = exp(-t * 42.0)
+                    val snap = sin(2.0 * PI * 2100.0 * pitch * t) * 0.45 + white * 0.65
+                    snap * env
+                }
+                SfxWaveStyle.FAST_SWISH -> {
+                    val env = sin(PI * p) * sin(PI * p)
+                    val sweep = sin(2.0 * PI * (420.0 + 1800.0 * p) * pitch * t) * 0.35
+                    (white * 0.55 - lpState * 0.35 + sweep) * env
+                }
+                SfxWaveStyle.SLOW_DRONE -> {
+                    val swell = 0.45 + 0.55 * sin(PI * p)
+                    val f1 = sin(2.0 * PI * 55.0 * pitch * t) * 0.45
+                    val f2 = sin(2.0 * PI * 82.41 * pitch * t) * 0.30
+                    val f3 = sin(2.0 * PI * 110.0 * pitch * t) * 0.22
+                    (f1 + f2 + f3) * swell
+                }
+                SfxWaveStyle.HEARTBEAT -> {
+                    val b1 = if (p < 0.38) sin(2.0 * PI * 58.0 * pitch * t) * exp(-t * 14.0) else 0.0
+                    val t2 = t - durationMs * 0.00032
+                    val b2 = if (t2 >= 0.0) sin(2.0 * PI * 50.0 * pitch * t2) * exp(-t2 * 16.0) * 0.78 else 0.0
+                    (b1 + b2) * 0.95
+                }
+                SfxWaveStyle.TAPE_STOP -> {
+                    val slowdown = (1.0 - p * p).coerceAtLeast(0.05)
+                    val freq = 620.0 * slowdown * pitch
+                    sin(2.0 * PI * freq * t * (1.0 - 0.35 * p)) * (1.0 - p * 0.65) * 0.85
+                }
+                SfxWaveStyle.CINEMATIC_BRAAM -> {
+                    val env = (if (p < 0.12) p / 0.12 else exp(-(p - 0.12) * 2.2))
+                    val s1 = sin(2.0 * PI * 65.4 * pitch * t)
+                    val s2 = sin(2.0 * PI * 66.2 * pitch * t)
+                    val s3 = sin(2.0 * PI * 130.8 * pitch * t) * 0.45
+                    kotlin.math.tanh((s1 + s2 + s3) * 1.4) * env * 0.85
+                }
+                SfxWaveStyle.CAMERA_FLASH -> {
+                    val pop = white * exp(-t * 48.0) * 0.9
+                    val whineFreq = (1400.0 + 3400.0 * p) * pitch
+                    val whine = sin(2.0 * PI * whineFreq * t) * exp(-t * 7.5) * 0.42
+                    pop + whine
+                }
+                SfxWaveStyle.SPARKLE_MAGIC -> {
+                    val step = (t * 14.0).toInt() % 5
+                    val notes = doubleArrayOf(1318.5, 1568.0, 2093.0, 2637.0, 3136.0)
+                    val f = notes[step] * pitch
+                    val localT = (t * 14.0) % 1.0
+                    val chime = sin(2.0 * PI * f * t) + sin(2.0 * PI * f * 2.0 * t) * 0.35
+                    chime * exp(-localT * 5.0) * (1.0 - p * 0.35) * 0.65
+                }
+                SfxWaveStyle.VINYL_CRACKLE -> {
+                    val hiss = (white - lpState) * 0.12
+                    val popTrigger = if (rng.nextDouble() > 0.986) (rng.nextDouble() * 1.6 - 0.8) else 0.0
+                    val warmHum = sin(2.0 * PI * 60.0 * pitch * t) * 0.08
+                    (hiss + popTrigger + warmHum).coerceIn(-0.95, 0.95)
+                }
+                SfxWaveStyle.GLASS_SHATTER -> {
+                    val burst = (white - lpState) * exp(-t * 12.0) * 0.75
+                    val shard1 = sin(2.0 * PI * 2850.0 * pitch * t) * exp(-t * 9.5) * 0.35
+                    val shard2 = sin(2.0 * PI * 4120.0 * pitch * t) * exp(-t * 14.0) * 0.28
+                    val shard3 = sin(2.0 * PI * 5480.0 * pitch * t) * exp(-t * 19.0) * 0.22
+                    val tinkle = if (p > 0.22 && rng.nextDouble() > 0.992) sin(2.0 * PI * (3200.0 + rng.nextDouble() * 2400.0) * t) * 0.55 else 0.0
+                    (burst + shard1 + shard2 + shard3 + tinkle).coerceIn(-1.0, 1.0)
+                }
+                SfxWaveStyle.WATER_SPLASH -> {
+                    val env = if (p < 0.08) p / 0.08 else exp(-(p - 0.08) * 3.8)
+                    val splash = (white * 0.55 - lpState * 0.25 + lpState * 0.9) * env * 0.8
+                    val dropFreq = (480.0 + 920.0 * ((t * 11.0) % 1.0)) * pitch
+                    val droplet = if (p > 0.18) sin(2.0 * PI * dropFreq * t) * exp(-((t * 11.0) % 1.0) * 10.0) * 0.32 * (1.0 - p) else 0.0
+                    splash + droplet
+                }
+                SfxWaveStyle.FIRE_CRACKLE -> {
+                    val rumble = lpState * 1.45 * (0.65 + 0.35 * sin(2.0 * PI * 2.7 * t))
+                    val snap = if (rng.nextDouble() > 0.982) (white - lpState) * 0.95 else 0.0
+                    (rumble + snap).coerceIn(-0.95, 0.95)
+                }
+                SfxWaveStyle.CLOCK_TICK -> {
+                    val beatPos = (t * 2.0) % 1.0
+                    val isTick = ((t * 2.0).toInt() % 2) == 0
+                    val f = (if (isTick) 1750.0 else 1320.0) * pitch
+                    val click = (sin(2.0 * PI * f * t) * 0.7 + white * 0.35) * exp(-beatPos * 46.0)
+                    click * 0.9
+                }
+                SfxWaveStyle.SWOOSH_DEEP -> {
+                    val env = sin(PI * p) * sin(PI * p)
+                    val freq = (85.0 + 340.0 * sin(PI * p)) * pitch
+                    val body = sin(2.0 * PI * freq * t) * 0.55 + lpState * 1.35
+                    body * env * 0.85
+                }
                 SfxWaveStyle.CUSTOM_FILE -> 0.0
             }
             raw[i] = sample
         }
-        val processed = if (echoEnabled || style == SfxWaveStyle.ECHO_PING) {
-            applyEchoDsp(raw, sampleRate = sampleRate, delayMs = 140, decay = 0.45)
+        val processed = if (echoEnabled || style == SfxWaveStyle.ECHO_PING || style == SfxWaveStyle.REVERB_HIT) {
+            applyEchoDsp(raw, sampleRate = sampleRate, delayMs = if (style == SfxWaveStyle.REVERB_HIT) 95 else 140, decay = if (style == SfxWaveStyle.REVERB_HIT) 0.55 else 0.45)
         } else raw
         val out = ShortArray(samplesCount)
         for (i in 0 until samplesCount) {

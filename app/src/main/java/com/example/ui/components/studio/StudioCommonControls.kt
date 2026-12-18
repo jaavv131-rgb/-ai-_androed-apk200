@@ -90,7 +90,11 @@ fun StudioLabeledSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    onValueChangeFinished: (() -> Unit)? = null
+    onValueChangeFinished: (() -> Unit)? = null,
+    thumbColor: Color = StudioThemeTokens.AccentPrimary,
+    activeTrackColor: Color = StudioThemeTokens.AccentPrimary,
+    inactiveTrackColor: Color = StudioThemeTokens.DividerSubtle,
+    valueColor: Color = StudioThemeTokens.AccentPrimaryBright
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -99,7 +103,7 @@ fun StudioLabeledSlider(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = ShamSilverBright)
-            Text(valueText, style = MaterialTheme.typography.labelSmall, color = StudioThemeTokens.AccentPrimaryBright, fontWeight = FontWeight.SemiBold)
+            Text(valueText, style = MaterialTheme.typography.labelSmall, color = valueColor, fontWeight = FontWeight.SemiBold)
         }
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -107,9 +111,9 @@ fun StudioLabeledSlider(
             onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
-                thumbColor = StudioThemeTokens.AccentPrimary,
-                activeTrackColor = StudioThemeTokens.AccentPrimary,
-                inactiveTrackColor = StudioThemeTokens.DividerSubtle
+                thumbColor = thumbColor,
+                activeTrackColor = activeTrackColor,
+                inactiveTrackColor = inactiveTrackColor
             ),
             modifier = Modifier
                 .fillMaxWidth()

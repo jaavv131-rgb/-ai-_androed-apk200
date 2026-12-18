@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +28,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Hub
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.Terminal
@@ -47,10 +52,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,7 +87,8 @@ fun AgentsHubScreen(
     isAdmin: Boolean = false,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingLoginRequestsCount: Int = 0
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedTier = ShamModelTier.fromKey(settings.selectedModelKey)
@@ -101,13 +110,15 @@ fun AgentsHubScreen(
             add(AgentFeatureItem("files", "إدارة الملفات", "قراءة وتحليل المستندات وملفات PDF", Icons.Outlined.FolderOpen, "agent_files", true))
             add(AgentFeatureItem("phone_control", "إدارة الهاتف", "أدوات المساعد السريعة وإدارة الجهاز", Icons.Outlined.PhoneAndroid, "agent_phone", true))
             add(AgentFeatureItem("daily_tools", "الأدوات اليومية", "الملاحظات، التذكيرات، المصاريف، الحافظة", Icons.Outlined.Build, "agent_daily", true))
+            add(AgentFeatureItem("social_feed", "الشبكة الاجتماعية", "منشورات، متابعة، تعليقات، إشعارات، وتوثيق", Icons.Outlined.DynamicFeed, "agent_social_feed", true))
+            add(AgentFeatureItem("smart_storage", "التخزين الذكي", "الضغط، التحميل عند الطلب، وسقف 800 م.ب", Icons.Outlined.Storage, "agent_smart_storage", false))
             add(AgentFeatureItem("sham_chat", "Sham Chat", "مراسلة فورية، مجموعات، وحالات 24 ساعة", Icons.Outlined.Forum, "agent_sham_chat", true))
             add(AgentFeatureItem("social_hub", "Sham Social Manager", "إدارة وربط 10 منصات اجتماعية وبريدية", Icons.Outlined.Hub, "agent_social", true))
             if (settings.merchantModeEnabled) {
                 add(AgentFeatureItem("merchant", "وضع التجار", "المبيعات والفواتير والمخزون والديون", Icons.Outlined.Storefront, "agent_merchant", true))
             }
             if (isAdmin) {
-                add(AgentFeatureItem("admin_panel", "لوحة الإدارة والمشرفين", "إدارة البلاغات والتذاكر والمستخدمين والإعلانات", Icons.Outlined.AdminPanelSettings, "agent_admin", true))
+                add(AgentFeatureItem("admin_panel", "لوحة المالك والإدارة", "إدارة الحسابات، التوثيق، المشرفين، والمزايا", Icons.Outlined.AdminPanelSettings, "agent_admin", true))
             }
             add(AgentFeatureItem("library", "المكتبة", "استعراض والبحث في المحادثات المحفوظة", Icons.Outlined.BookmarkBorder, "agent_library", false))
             add(AgentFeatureItem("support_center", "الدعم والبلاغات", "تذاكر الدعم، واتساب، QR، وإرسال البلاغات", Icons.Outlined.SupportAgent, "agent_support", true))
@@ -175,7 +186,7 @@ fun AgentsHubScreen(
                                 color = ShamSilverBright
                             )
                             Text(
-                                text = "جميع الأدوات الذكية متاحة بالكامل في مكان واحد دون الحاجة لتسجيل الدخول.",
+                                text = "جميع الأدوات الذكية متاحة بالكامل في مكان واحد.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ShamSilverMuted
                             )
@@ -206,6 +217,24 @@ fun AgentsHubScreen(
                                 boxSize = 42.dp,
                                 iconTint = ShamEmerald
                             )
+                            if (item.route == "admin_panel" && pendingLoginRequestsCount > 0) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(ShamWarning.copy(alpha = 0.2f))
+                                        .border(1.dp, ShamWarning, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .testTag("agent_admin_pending_badge")
+                                ) {
+                                    Text(
+                                        text = pendingLoginRequestsCount.toString(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ShamWarning,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                         Text(
                             text = item.title,

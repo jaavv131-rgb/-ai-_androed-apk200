@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.os.Build
 import android.os.Environment
@@ -25,7 +26,8 @@ data class Mp4ExportResult(
     val durationMs: Long,
     val includedAudio: Boolean = false,
     val fileSizeBytes: Long = internalFile.length(),
-    val includedWatermark: Boolean = false
+    val includedWatermark: Boolean = false,
+    val statusNote: String = ""
 )
 
 class VideoMp4Exporter(
@@ -40,8 +42,23 @@ class VideoMp4Exporter(
         var supports4k = false
         var supports1080p60 = false
         var supports4k60 = false
+        var supportsHevc = false
+        var supportsHdr10 = false
         for (info in list.codecInfos) {
             if (!info.isEncoder) continue
+            if (info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }) {
+                supportsHevc = true
+                val hevcCaps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC) }.getOrNull()
+                if (hevcCaps?.profileLevels?.any { pl ->
+                        pl.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                            pl.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                pl.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+                    } == true
+                ) {
+                    supportsHdr10 = true
+                }
+            }
             if (info.supportedTypes.none { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) }) continue
             val caps = runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities }.getOrNull()
                 ?: continue
@@ -58,7 +75,9 @@ class VideoMp4Exporter(
         ExportDeviceCapabilities(
             supports4k = supports4k,
             supports1080p60 = supports1080p60,
-            supports4k60 = supports4k60
+            supports4k60 = supports4k60,
+            supportsHevc = supportsHevc,
+            supportsHdr10 = supportsHdr10
         )
     }.getOrDefault(ExportDeviceCapabilities())
 
@@ -93,11 +112,25 @@ class VideoMp4Exporter(
             val fps = if (effectiveQuality == ExportQualityPreset.UHD_4K && requestedFps > 30 && !caps.supports4k60) 30
             else if (effectiveQuality == ExportQualityPreset.FHD_1080P && requestedFps > 30 && !caps.supports1080p60) 30
             else requestedFps
-            val bitrate = config.bitrateBps.coerceIn(1_000_000, if (effectiveQuality == ExportQualityPreset.UHD_4K) 45_000_000 else 24_000_000)
+            val baseBitrate = if (config.smartHdr) (config.bitrateBps * 1.15).toInt() else config.bitrateBps
+            val bitrate = baseBitrate.coerceIn(1_000_000, if (effectiveQuality == ExportQualityPreset.UHD_4K) 45_000_000 else 24_000_000)
             val totalFrames = ((totalDurationMs / 1000.0) * fps).roundToInt().coerceAtLeast(fps)
 
+            val notes = mutableListOf<String>()
             if (effectiveQuality != config.quality) {
-                onProgress(0.03f, "هذا الجهاز لا يدعم تشفير 4K — سيتم التصدير بدقة 1080p تلقائياً…")
+                val msg = "هذا الجهاز لا يدعم تشفير 4K — تم التصدير بدقة 1080p تلقائياً."
+                notes += msg
+                onProgress(0.03f, msg)
+            }
+            if (fps != requestedFps) {
+                notes += "تم ضبط معدل الإطارات إلى ${fps}fps بما يتوافق مع عتاد الجهاز."
+            }
+            if (config.smartHdr) {
+                notes += if (caps.supportsHevc && caps.supportsHdr10) {
+                    "تم تطبيق تحسين النطاق الديناميكي Smart HDR (إخراج 8-bit SDR متوافق؛ التشفير 10-bit HLG/PQ الكامل يتطلب مسار Hardware Surface)."
+                } else {
+                    "الجهاز لا يوفّر مشفّر 10-bit HDR10؛ تم تطبيق تحسين تباين Smart HDR والحفظ بصيغة H.264 SDR متوافقة."
+                }
             }
 
             // Pre-mix and AAC-encode project audio if requested
@@ -111,7 +144,7 @@ class VideoMp4Exporter(
                 }
             }
 
-            val audioMuxed = encodeVideoH264WithMuxer(
+            val encodeOutcome = encodeVideoH264WithMuxer(
                 project = project,
                 outputFile = outputFile,
                 width = width,
@@ -122,8 +155,18 @@ class VideoMp4Exporter(
                 totalFrames = totalFrames,
                 encodedAudio = encodedAudio,
                 includeWatermark = config.includeWatermark,
+                smartHdrToneExpand = config.smartHdr,
                 onProgress = onProgress
             )
+            if (encodeOutcome.videoSamplesWritten <= 0 || !outputFile.exists() || outputFile.length() <= 1024L) {
+                runCatching { outputFile.delete() }
+                error("تعذّر إخراج ملف فيديو صالح (لم تُكتب إطارات فيديو كافية). حاول بدقة أقل أو أعد المحاولة.")
+            }
+            val verifiedDurationMs = probeMp4DurationMs(outputFile)
+            if (verifiedDurationMs <= 0L) {
+                runCatching { outputFile.delete() }
+                error("الملف الناتج مدته 0 ثانية وتم حذفه تلقائياً. أعد المحاولة بدقة 720p أو تحقّق من المشهد.")
+            }
 
             onProgress(0.95f, "جارٍ حفظ الفيديو في معرض الجهاز…")
             val galleryUri = saveMp4ToGallery(outputFile, project.title)
@@ -131,13 +174,29 @@ class VideoMp4Exporter(
             Mp4ExportResult(
                 internalFile = outputFile,
                 galleryUriString = galleryUri,
-                durationMs = totalDurationMs,
-                includedAudio = audioMuxed,
+                durationMs = verifiedDurationMs.coerceAtLeast(100L),
+                includedAudio = encodeOutcome.audioWritten,
                 fileSizeBytes = outputFile.length(),
-                includedWatermark = config.includeWatermark
+                includedWatermark = config.includeWatermark,
+                statusNote = notes.joinToString(" ")
             )
         }
     }
+
+    private data class EncodeOutcome(
+        val audioWritten: Boolean,
+        val videoSamplesWritten: Int
+    )
+
+    private fun probeMp4DurationMs(file: File): Long = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(0L)
 
     private suspend fun encodeVideoH264WithMuxer(
         project: VideoProject,
@@ -150,8 +209,9 @@ class VideoMp4Exporter(
         totalFrames: Int,
         encodedAudio: Pair<MediaFormat, List<Pair<ByteArray, MediaCodec.BufferInfo>>>?,
         includeWatermark: Boolean,
+        smartHdrToneExpand: Boolean = false,
         onProgress: (Float, String) -> Unit
-    ): Boolean {
+    ): EncodeOutcome {
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
@@ -166,6 +226,9 @@ class VideoMp4Exporter(
         var videoTrackIndex = -1
         var audioTrackIndex = -1
         var audioWritten = false
+        var videoSamplesWritten = 0
+        var lastVideoPtsUs = -1L
+        val frameStepUs = (1_000_000L / fps.coerceAtLeast(1)).coerceAtLeast(1L)
         val bufferInfo = MediaCodec.BufferInfo()
         val timeoutUs = 10_000L
 
@@ -176,9 +239,11 @@ class VideoMp4Exporter(
 
             var inputDone = false
             var outputDone = false
+            var stallTries = 0
             var frameIndex = 0
             val argbPixels = IntArray(width * height)
             val yuvBuffer = ByteArray(width * height * 3 / 2)
+            val hdrLut = if (smartHdrToneExpand) buildSmartHdrLut() else null
 
             while (!outputDone) {
                 currentCoroutineContext().ensureActive()
@@ -204,6 +269,9 @@ class VideoMp4Exporter(
                             )
                             bmp.getPixels(argbPixels, 0, width, 0, 0, width, height)
                             bmp.recycle()
+                            if (hdrLut != null) {
+                                applySmartHdrLutInPlace(argbPixels, hdrLut)
+                            }
 
                             val inputImage = runCatching { codec.getInputImage(inIdx) }.getOrNull()
                             val bytesQueued: Int
@@ -234,37 +302,52 @@ class VideoMp4Exporter(
                     }
                 }
 
-                val outIdx = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
-                when {
-                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (muxerStarted) error("تغير تنسيق المخرج بعد بدء الـ Muxer.")
-                        videoTrackIndex = muxer.addTrack(codec.outputFormat)
-                        if (encodedAudio != null) {
-                            audioTrackIndex = runCatching { muxer.addTrack(encodedAudio.first) }.getOrDefault(-1)
+                while (!outputDone) {
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    when {
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!inputDone) break
+                            stallTries++
+                            if (stallTries > 300) {
+                                outputDone = true
+                            }
+                            break
                         }
-                        muxer.start()
-                        muxerStarted = true
-                    }
-                    outIdx >= 0 -> {
-                        val encodedBuf = codec.getOutputBuffer(outIdx)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                            bufferInfo.size = 0
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (muxerStarted) error("تغير تنسيق المخرج بعد بدء الـ Muxer.")
+                            videoTrackIndex = muxer.addTrack(codec.outputFormat)
+                            if (encodedAudio != null) {
+                                audioTrackIndex = runCatching { muxer.addTrack(encodedAudio.first) }.getOrDefault(-1)
+                            }
+                            muxer.start()
+                            muxerStarted = true
                         }
-                        if (bufferInfo.size > 0 && encodedBuf != null && muxerStarted) {
-                            encodedBuf.position(bufferInfo.offset)
-                            encodedBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(videoTrackIndex, encodedBuf, bufferInfo)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            outputDone = true
+                        outIdx >= 0 -> {
+                            stallTries = 0
+                            val encodedBuf = codec.getOutputBuffer(outIdx)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                                bufferInfo.size = 0
+                            }
+                            if (bufferInfo.size > 0 && encodedBuf != null && muxerStarted) {
+                                if (bufferInfo.presentationTimeUs <= lastVideoPtsUs) {
+                                    bufferInfo.presentationTimeUs = lastVideoPtsUs + frameStepUs
+                                }
+                                lastVideoPtsUs = bufferInfo.presentationTimeUs
+                                encodedBuf.position(bufferInfo.offset)
+                                encodedBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                muxer.writeSampleData(videoTrackIndex, encodedBuf, bufferInfo)
+                                videoSamplesWritten++
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputDone = true
+                            }
                         }
                     }
                 }
             }
 
-            if (muxerStarted && audioTrackIndex >= 0 && encodedAudio != null) {
+            if (muxerStarted && videoSamplesWritten > 0 && audioTrackIndex >= 0 && encodedAudio != null) {
                 onProgress(0.91f, "جارٍ دمج المسار الصوتي AAC في MP4…")
                 runCatching {
                     encodedAudio.second.forEach { (data, info) ->
@@ -274,7 +357,7 @@ class VideoMp4Exporter(
                     audioWritten = true
                 }
             }
-            return audioWritten
+            return EncodeOutcome(audioWritten = audioWritten, videoSamplesWritten = videoSamplesWritten)
         } finally {
             runCatching { codec.stop() }
             runCatching { codec.release() }
@@ -348,6 +431,32 @@ class VideoMp4Exporter(
     }.getOrNull()
 
     companion object {
+        /**
+         * Builds a gentle 256-entry S-curve tone-expansion LUT that lifts shadow detail slightly
+         * and adds crisp highlight roll-off when Smart HDR is enabled on the 8-bit render pipeline.
+         */
+        fun buildSmartHdrLut(): IntArray {
+            val lut = IntArray(256)
+            for (i in 0..255) {
+                val x = i / 255.0
+                val sCurve = x * x * (3.0 - 2.0 * x)
+                val lifted = (x * 0.72 + sCurve * 0.28 + 0.025 * kotlin.math.sin(Math.PI * x)).coerceIn(0.0, 1.0)
+                lut[i] = (lifted * 255.0).roundToInt().coerceIn(0, 255)
+            }
+            return lut
+        }
+
+        fun applySmartHdrLutInPlace(argb: IntArray, lut: IntArray) {
+            for (k in argb.indices) {
+                val px = argb[k]
+                val a = px and -0x1000000
+                val r = lut[(px ushr 16) and 0xFF]
+                val g = lut[(px ushr 8) and 0xFF]
+                val b = lut[px and 0xFF]
+                argb[k] = a or (r shl 16) or (g shl 8) or b
+            }
+        }
+
         /**
          * Fast ARGB8888 -> NV12 (YUV420SemiPlanar) color-space converter for MediaCodec input buffers.
          */

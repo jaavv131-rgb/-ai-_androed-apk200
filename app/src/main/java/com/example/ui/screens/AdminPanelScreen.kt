@@ -43,6 +43,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,10 +54,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.remote.LoginApprovalRequestDto
 import com.example.data.remote.SupportTicketDto
 import com.example.data.remote.UserReportDto
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.components.ShamUnifiedIcon
+import com.example.ui.components.admin.LoginRequestDetailsDialog
+import com.example.ui.components.admin.LoginRequestFilter
+import com.example.ui.components.admin.ownerAuditLogsItems
+import com.example.ui.components.admin.ownerLoginRequestsItems
+import com.example.ui.components.admin.ownerModeratorsItems
+import com.example.ui.components.admin.ownerPerksSettingsItems
+import com.example.ui.components.admin.ownerUsersItems
+import com.example.ui.components.admin.ownerVerificationQueueItems
+import com.example.ui.components.admin.socialPostsModerationItems
+import com.example.ui.components.admin.storiesAndReelsModerationItems
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
 import com.example.ui.theme.ShamError
@@ -71,25 +83,61 @@ import com.example.viewmodel.AdminPanelViewModel
 fun AdminPanelScreen(
     viewModel: AdminPanelViewModel,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialTabKey: String? = null,
+    onInitialTabConsumed: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val isPlatformOwner by viewModel.isPlatformOwner.collectAsStateWithLifecycle()
+    val adminRole by viewModel.adminRole.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val reports by viewModel.reports.collectAsStateWithLifecycle()
     val tickets by viewModel.tickets.collectAsStateWithLifecycle()
     val users by viewModel.directoryUsers.collectAsStateWithLifecycle()
+    val allUsers by viewModel.allUsers.collectAsStateWithLifecycle()
     val bannedUsers by viewModel.bannedUsers.collectAsStateWithLifecycle()
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
     val announcements by viewModel.announcements.collectAsStateWithLifecycle()
+    val socialPosts by viewModel.socialPosts.collectAsStateWithLifecycle()
+    val socialStories by viewModel.socialStories.collectAsStateWithLifecycle()
+    val socialReels by viewModel.socialReels.collectAsStateWithLifecycle()
+    val verificationRequests by viewModel.verificationRequests.collectAsStateWithLifecycle()
+    val moderators by viewModel.moderators.collectAsStateWithLifecycle()
+    val platformSettings by viewModel.platformSettings.collectAsStateWithLifecycle()
+    val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
+    val inspectedProjects by viewModel.inspectedProjects.collectAsStateWithLifecycle()
+    val loginRequests by viewModel.loginRequests.collectAsStateWithLifecycle()
+    val pendingLoginCount by viewModel.pendingLoginRequestsCount.collectAsStateWithLifecycle()
+    val loginRequestHistory by viewModel.selectedLoginRequestHistory.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var ownerUserSearch by remember { mutableStateOf("") }
+    var loginRequestFilter by remember { mutableStateOf(LoginRequestFilter.PENDING) }
+    var loginRequestSearch by remember { mutableStateOf("") }
+    var inspectedLoginUid by remember { mutableStateOf<String?>(null) }
     var moderatingReport by remember { mutableStateOf<UserReportDto?>(null) }
     var replyingTicket by remember { mutableStateOf<SupportTicketDto?>(null) }
     var banTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reasonAction by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }
+
+    LaunchedEffect(initialTabKey, isPlatformOwner) {
+        if (initialTabKey == "login_requests" && isPlatformOwner) {
+            selectedTab = 5
+            onInitialTabConsumed()
+        }
+    }
+
+    LaunchedEffect(inspectedLoginUid, isPlatformOwner) {
+        if (isPlatformOwner) {
+            viewModel.loadLoginRequestHistory(inspectedLoginUid)
+        } else {
+            inspectedLoginUid = null
+        }
+    }
 
     Column(
         modifier = modifier
@@ -109,8 +157,16 @@ fun AdminPanelScreen(
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("لوحة إدارة النظام", style = MaterialTheme.typography.titleLarge, color = ShamSilverBright)
-                Text("مراجعة البلاغات، تذاكر الدعم، الحظر، والإعلانات", style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
+                Text(
+                    if (isPlatformOwner) "لوحة مالك المنصة والإدارة" else "لوحة إدارة النظام",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ShamSilverBright
+                )
+                Text(
+                    "الصلاحية الحالية: ${adminRole.labelAr}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ShamEmerald
+                )
             }
         }
 
@@ -146,12 +202,25 @@ fun AdminPanelScreen(
             }
         }
 
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+        ScrollableTabRow(selectedTabIndex = selectedTab.coerceIn(0, if (isPlatformOwner) 10 else 4), edgePadding = 0.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("الإحصائيات") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("البلاغات (${reports.size})") })
             Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("التذاكر (${tickets.size})") })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("المستخدمون (${users.size})") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("الدليل والحظر (${users.size})") })
             Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("الإعلانات والمحتوى") })
+            if (isPlatformOwner) {
+                Tab(
+                    selected = selectedTab == 5,
+                    onClick = { selectedTab = 5 },
+                    text = { Text("طلبات تسجيل الدخول ($pendingLoginCount)") },
+                    modifier = Modifier.testTag("admin_tab_login_requests")
+                )
+                Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("الحسابات والتوثيق (${allUsers.size})") })
+                Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("طلبات التوثيق (${verificationRequests.size})") })
+                Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("المشرفون (${moderators.size})") })
+                Tab(selected = selectedTab == 9, onClick = { selectedTab = 9 }, text = { Text("الميزات والتوثيق") })
+                Tab(selected = selectedTab == 10, onClick = { selectedTab = 10 }, text = { Text("سجل التدقيق") })
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -167,12 +236,28 @@ fun AdminPanelScreen(
                         ShamGlassCard {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("ملخص النظام الفوري", style = MaterialTheme.typography.titleMedium, color = ShamEmerald)
+                                if (isPlatformOwner) {
+                                    Text("• طلبات تسجيل الدخول المعلقة: $pendingLoginCount", style = MaterialTheme.typography.bodyMedium, color = if (pendingLoginCount > 0) ShamWarning else ShamEmerald)
+                                }
                                 Text("• المستخدمون المسجلون بالدليل: ${stats.totalDirectoryUsers}", style = MaterialTheme.typography.bodyMedium, color = ShamSilverBright)
                                 Text("• البلاغات قيد المعالجة: ${stats.pendingReports}", style = MaterialTheme.typography.bodyMedium, color = ShamWarning)
                                 Text("• تذاكر الدعم المفتوحة: ${stats.openTickets}", style = MaterialTheme.typography.bodyMedium, color = ShamBlue)
                                 Text("• الحسابات المحظورة: ${stats.bannedUsers}", style = MaterialTheme.typography.bodyMedium, color = ShamError)
                                 Text("• الحالات النشطة حالياً: ${stats.activeStatuses}", style = MaterialTheme.typography.bodyMedium, color = ShamSilverBright)
                                 Text("• الإعلانات المفعّلة: ${stats.activeAnnouncements}", style = MaterialTheme.typography.bodyMedium, color = ShamEmerald)
+                                if (isPlatformOwner) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Button(
+                                        onClick = { selectedTab = 5 },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("admin_jump_login_requests_btn")
+                                    ) {
+                                        Text("مراجعة طلبات تسجيل الدخول ($pendingLoginCount)")
+                                    }
+                                }
                             }
                         }
                     }
@@ -281,7 +366,7 @@ fun AdminPanelScreen(
                     }
                 }
 
-                else -> {
+                4 -> {
                     item {
                         var annTitle by remember { mutableStateOf("") }
                         var annBody by remember { mutableStateOf("") }
@@ -362,7 +447,65 @@ fun AdminPanelScreen(
                             }
                         }
                     }
+                    socialPostsModerationItems(socialPosts) { post ->
+                        viewModel.deleteSocialPost(post.id, post.authorId)
+                    }
+                    storiesAndReelsModerationItems(
+                        stories = socialStories,
+                        reels = socialReels,
+                        onDeleteStory = { viewModel.deleteSocialStory(it.id, it.authorId) },
+                        onDeleteReel = { viewModel.deleteSocialReel(it.id, it.authorId) }
+                    )
                 }
+                5 -> if (isPlatformOwner) {
+                    ownerLoginRequestsItems(
+                        requests = loginRequests,
+                        selectedFilter = loginRequestFilter,
+                        onFilterChange = { loginRequestFilter = it },
+                        searchQuery = loginRequestSearch,
+                        onSearchChange = { loginRequestSearch = it },
+                        isBusy = isBusy,
+                        onApprove = { req -> viewModel.approveLoginRequest(req) },
+                        onReject = { req ->
+                            val label = req.displayName.ifBlank { req.email }
+                            reasonAction = Triple("رفض طلب دخول $label", "تأكيد الرفض") { note ->
+                                viewModel.rejectLoginRequest(req, note)
+                            }
+                        },
+                        onRevoke = { req ->
+                            val label = req.displayName.ifBlank { req.email }
+                            reasonAction = Triple("إلغاء موافقة دخول $label", "تأكيد الإلغاء") { note ->
+                                viewModel.revokeLoginApproval(req, note)
+                            }
+                        },
+                        onInspectDetails = { req -> inspectedLoginUid = req.effectiveUid }
+                    )
+                }
+                6 -> if (isPlatformOwner) {
+                    ownerUsersItems(
+                        users = allUsers,
+                        searchQuery = ownerUserSearch,
+                        onSearchChange = { ownerUserSearch = it },
+                        inspectedProjects = inspectedProjects,
+                        viewModel = viewModel,
+                        onRequestAction = { title, label, cb -> reasonAction = Triple(title, label, cb) }
+                    )
+                }
+                7 -> if (isPlatformOwner) {
+                    ownerVerificationQueueItems(verificationRequests, viewModel)
+                }
+                8 -> if (isPlatformOwner) {
+                    ownerModeratorsItems(moderators, viewModel) { title, label, cb ->
+                        reasonAction = Triple(title, label, cb)
+                    }
+                }
+                9 -> if (isPlatformOwner) {
+                    ownerPerksSettingsItems(platformSettings, viewModel)
+                }
+                10 -> if (isPlatformOwner) {
+                    ownerAuditLogsItems(auditLogs)
+                }
+                else -> Unit
             }
         }
     }
@@ -471,6 +614,57 @@ fun AdminPanelScreen(
             },
             dismissButton = {
                 TextButton(onClick = { banTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    val inspectedRequest: LoginApprovalRequestDto? = if (isPlatformOwner && inspectedLoginUid != null) {
+        loginRequests.firstOrNull { it.effectiveUid == inspectedLoginUid }
+    } else null
+
+    inspectedRequest?.let { req ->
+        val label = req.displayName.ifBlank { req.email }
+        LoginRequestDetailsDialog(
+            request = req,
+            history = loginRequestHistory,
+            isBusy = isBusy,
+            onApprove = { viewModel.approveLoginRequest(req) },
+            onReject = {
+                reasonAction = Triple("رفض طلب دخول $label", "تأكيد الرفض") { note ->
+                    viewModel.rejectLoginRequest(req, note)
+                }
+            },
+            onRevoke = {
+                reasonAction = Triple("إلغاء موافقة دخول $label", "تأكيد الإلغاء") { note ->
+                    viewModel.revokeLoginApproval(req, note)
+                }
+            },
+            onDismiss = { inspectedLoginUid = null }
+        )
+    }
+
+    reasonAction?.let { (title, confirmLabel, onConfirm) ->
+        var reasonText by remember(title) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { reasonAction = null },
+            title = { Text(title) },
+            text = {
+                OutlinedTextField(
+                    value = reasonText,
+                    onValueChange = { reasonText = it },
+                    label = { Text("السبب (يُسجَّل في سجل التدقيق)") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    reasonAction = null
+                    onConfirm(reasonText)
+                }) { Text(confirmLabel) }
+            },
+            dismissButton = {
+                TextButton(onClick = { reasonAction = null }) { Text("إلغاء") }
             }
         )
     }

@@ -114,7 +114,7 @@ enum class ExternalAiProviderType(
         key = "gemini",
         arabicTitle = "Google Gemini API",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
-        defaultModel = "gemini-2.5-flash",
+        defaultModel = "gemini-4-hydrogen",
         officialApiNote = "يتصل مباشرة بواجهة Google Gemini REST API عبر مفتاح API الخاص بك."
     ),
     ANTHROPIC(

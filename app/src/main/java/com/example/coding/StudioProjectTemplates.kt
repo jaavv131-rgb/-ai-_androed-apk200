@@ -13,7 +13,9 @@ object StudioProjectTemplates {
         StudioStarterTemplate("game_2d", "لعبة ثنائية الأبعاد", "Canvas تفاعلية لالتقاط النجوم", StudioProjectType.WEB_APP),
         StudioStarterTemplate("dashboard", "لوحة تحكم وإحصاءات", "مؤشرات ورسوم بيانية تفاعلية", StudioProjectType.WEB_APP),
         StudioStarterTemplate("calculator", "آلة حاسبة حديثة", "واجهة عربية تدعم العمليات الأساسية", StudioProjectType.WEB_APP),
-        StudioStarterTemplate("portfolio", "ملف أعمال شخصي", "صفحة تعريفية متجاوبة جاهزة للنشر", StudioProjectType.WEBSITE)
+        StudioStarterTemplate("portfolio", "ملف أعمال شخصي", "صفحة تعريفية متجاوبة جاهزة للنشر", StudioProjectType.WEBSITE),
+        StudioStarterTemplate("flutter_app", "تطبيق Flutter حديث", "هيكل Material 3 عربي كامل بلغة Dart", StudioProjectType.ANDROID_APP),
+        StudioStarterTemplate("java_utility", "مشروع Java منظّم", "أداة وخدمة برمجية بلغة Java القياسية", StudioProjectType.UTILITY)
     )
 
     fun createStarterFiles(
@@ -32,8 +34,117 @@ object StudioProjectTemplates {
         "dashboard" -> createDashboardFiles(projectName)
         "calculator" -> createCalculatorFiles(projectName)
         "portfolio" -> createPortfolioFiles(projectName)
+        "flutter_app" -> createFlutterAppFiles(projectName)
+        "java_utility" -> createJavaUtilityFiles(projectName)
         else -> createWebAppFiles(projectName)
     }
+
+    private fun createFlutterAppFiles(projectName: String): List<StudioFile> = listOf(
+        StudioFile(
+            "pubspec.yaml",
+            """
+            name: sham_flutter_starter
+            description: $projectName
+            publish_to: 'none'
+            version: 1.0.0+1
+            environment:
+              sdk: '>=3.3.0 <4.0.0'
+            dependencies:
+              flutter:
+                sdk: flutter
+            flutter:
+              uses-material-design: true
+            """.trimIndent()
+        ),
+        StudioFile(
+            "lib/main.dart",
+            """
+            import 'package:flutter/material.dart';
+
+            void main() => runApp(const ShamStarterApp());
+
+            class ShamStarterApp extends StatelessWidget {
+              const ShamStarterApp({super.key});
+
+              @override
+              Widget build(BuildContext context) {
+                return MaterialApp(
+                  title: '$projectName',
+                  debugShowCheckedModeBanner: false,
+                  theme: ThemeData(colorSchemeSeed: const Color(0xFF10B981), useMaterial3: true),
+                  home: const Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: HomePage(),
+                  ),
+                );
+              }
+            }
+
+            class HomePage extends StatefulWidget {
+              const HomePage({super.key});
+              @override
+              State<HomePage> createState() => _HomePageState();
+            }
+
+            class _HomePageState extends State<HomePage> {
+              int _count = 0;
+
+              @override
+              Widget build(BuildContext context) {
+                return Scaffold(
+                  appBar: AppBar(title: const Text('$projectName')),
+                  body: Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Text('مرحباً بك في قالب Flutter من Sham AI'),
+                        const SizedBox(height: 12),
+                        Text('العداد: ${'$'}_count', style: Theme.of(context).textTheme.headlineMedium),
+                      ],
+                    ),
+                  ),
+                  floatingActionButton: FloatingActionButton(
+                    onPressed: () => setState(() => _count++),
+                    child: const Icon(Icons.add),
+                  ),
+                );
+              }
+            }
+            """.trimIndent()
+        ),
+        StudioFile(
+            "index.html",
+            """
+            <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"/><title>$projectName</title></head>
+            <body style="font-family:system-ui;background:#090d14;color:#eef5fa;padding:24px;text-align:center;">
+            <h2>$projectName (Flutter)</h2><p>تحقّق من ملفات <code>pubspec.yaml</code> و<code>lib/main.dart</code> وصدّر المشروع كـ ZIP لبنائه عبر Flutter SDK أو GitHub Actions.</p>
+            </body></html>
+            """.trimIndent()
+        )
+    )
+
+    private fun createJavaUtilityFiles(projectName: String): List<StudioFile> = listOf(
+        StudioFile(
+            "src/main/java/Main.java",
+            """
+            import java.util.List;
+
+            public class Main {
+                public static void main(String[] args) {
+                    List<String> tasks = List.of("تحليل الفكرة", "كتابة الكود", "اختبار المشروع");
+                    System.out.println("مشروع: $projectName");
+                    for (int i = 0; i < tasks.size(); i++) {
+                        System.out.println((i + 1) + ". " + tasks.get(i));
+                    }
+                }
+            }
+            """.trimIndent()
+        ),
+        StudioFile(
+            "README.md",
+            "# $projectName\n\nقالب Java قياسي قابل للتصدير والبناء باستخدام JDK 17+ (`javac src/main/java/Main.java && java -cp src/main/java Main`).\n"
+        )
+    )
 
     private fun createGame2dFiles(projectName: String): List<StudioFile> = listOf(
         StudioFile(

@@ -40,6 +40,29 @@ object StudioThemeTokens {
         listOf(ShamEmeraldBright, CyanNeon, ShamBlueSoft)
     )
 
+    // Pink-only surface tokens dedicated strictly to the Effects Library panel (never tints preview/exports)
+    val EffectsSheetPinkBg = Color(0xFF5A1437)
+    val EffectsSheetPinkSurface = Color(0xFF701B46)
+    val EffectsSheetPinkTile = Color(0xFF3E0C25)
+    val EffectsSheetPinkDivider = Color(0xFFF472B6).copy(alpha = 0.35f)
+    val EffectsSheetPinkAccent = Color(0xFFF472B6)
+    val EffectsSheetPinkAccentBright = Color(0xFFFBCFE8)
+    val EffectsSheetPinkGradient = Brush.horizontalGradient(
+        listOf(Color(0xFFEC4899), Color(0xFFF472B6), Color(0xFFF9A8D4))
+    )
+
+    // Sleek CapCut-style matte dark surface tokens for the Effects Library sheet
+    val CapCutSheetBg = Color(0xFF0F1013)
+    val CapCutSheetSurface = Color(0xFF17181D)
+    val CapCutSheetTile = Color(0xFF1F2027)
+    val CapCutSheetDivider = Color(0xFF2B2C35)
+    val CapCutSheetAccent = Color(0xFF00E5D4)
+    val CapCutSheetRose = Color(0xFFFE2C55)
+    val CapCutSheetTextMuted = Color(0xFF8E909C)
+    val CapCutSheetAccentGradient = Brush.horizontalGradient(
+        listOf(Color(0xFF00E5D4), ShamEmeraldBright)
+    )
+
     // Distinct color coding for each timeline track
     val TrackVideo = Color(0xFF12352C)
     val TrackVideoBorder = ShamEmerald

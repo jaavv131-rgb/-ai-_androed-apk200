@@ -76,27 +76,31 @@ data class ExportConfig(
     val fps: Int = quality.fps,
     val bitrateBps: Int = quality.bitrateBps,
     val includeAudio: Boolean = true,
-    val includeWatermark: Boolean = true
+    val includeWatermark: Boolean = false,
+    val smartHdr: Boolean = false
 ) {
     val bitrateMbps: Float get() = bitrateBps / 1_000_000f
 
     fun estimateFileSizeMb(durationMs: Long): Float {
         val secs = durationMs.coerceAtLeast(1000L) / 1000f
         val audioBps = if (includeAudio) 128_000 else 0
-        val totalBytes = ((bitrateBps + audioBps) / 8.0) * secs
+        val hdrFactor = if (smartHdr) 1.15 else 1.0
+        val totalBytes = ((bitrateBps * hdrFactor + audioBps) / 8.0) * secs
         return (totalBytes / (1024.0 * 1024.0)).toFloat().coerceAtLeast(0.1f)
     }
 
     companion object {
         fun fromPreset(
             preset: ExportQualityPreset,
-            includeWatermark: Boolean = true
+            includeWatermark: Boolean = false,
+            smartHdr: Boolean = false
         ) = ExportConfig(
             quality = preset,
             fps = preset.fps,
             bitrateBps = preset.bitrateBps,
             includeAudio = true,
-            includeWatermark = includeWatermark
+            includeWatermark = includeWatermark,
+            smartHdr = smartHdr
         )
     }
 }
@@ -104,7 +108,9 @@ data class ExportConfig(
 data class ExportDeviceCapabilities(
     val supports4k: Boolean = false,
     val supports1080p60: Boolean = true,
-    val supports4k60: Boolean = false
+    val supports4k60: Boolean = false,
+    val supportsHevc: Boolean = false,
+    val supportsHdr10: Boolean = false
 )
 
 enum class VideoClipSourceType(val key: String) {
@@ -132,7 +138,25 @@ enum class VideoTransitionType(val key: String, val arabicLabel: String, val eng
     FLIP_3D("flip_3d", "قلب ثلاثي 3D", "3D Flip"),
     MASK_CIRCLE("mask_circle", "قناع دائري", "Iris Circle"),
     LIGHT_BURN("light_burn", "حرق ضوئي", "Light Burn"),
-    SMOKE_SWEEP("smoke_sweep", "مسح دخاني", "Smoke");
+    SMOKE_SWEEP("smoke_sweep", "مسح دخاني", "Smoke"),
+    SLIDE_UP("slide_up", "انزلاق للأعلى", "Slide Up"),
+    SLIDE_DOWN("slide_down", "انزلاق للأسفل", "Slide Down"),
+    WIPE_LEFT("wipe_left", "مسح لليسار", "Wipe Left"),
+    WIPE_UP("wipe_up", "مسح للأعلى", "Wipe Up"),
+    WIPE_DOWN("wipe_down", "مسح للأسفل", "Wipe Down"),
+    SPIN_CCW("spin_ccw", "دوران عكسي 360°", "Spin CCW"),
+    FLIP_3D_VERTICAL("flip_3d_vertical", "قلب رأسي 3D", "3D Flip V"),
+    MASK_CIRCLE_OUT("mask_circle_out", "إغلاق دائري", "Iris Out"),
+    SPLIT_HORIZONTAL("split_horizontal", "انقسام أفقي", "Split H"),
+    SPLIT_VERTICAL("split_vertical", "انقسام رأسي", "Split V"),
+    MERGE_HORIZONTAL("merge_horizontal", "دمج أفقي", "Merge H"),
+    WHIP_PAN_LEFT("whip_pan_left", "سحب خاطف يسار", "Whip Left"),
+    WHIP_PAN_RIGHT("whip_pan_right", "سحب خاطف يمين", "Whip Right"),
+    WHIP_PAN_UP("whip_pan_up", "سحب خاطف أعلى", "Whip Up"),
+    WHIP_PAN_DOWN("whip_pan_down", "سحب خاطف أسفل", "Whip Down"),
+    SPEED_RAMP_FAST("speed_ramp_fast", "اندفاع سريع", "Fast Rush"),
+    SPEED_RAMP_SLOW("speed_ramp_slow", "تباطؤ ناعم", "Slow Drift"),
+    GLITCH_FLASH("glitch_flash", "ومضة وتشويش", "Glitch Flash");
 
     fun label(en: Boolean): String = if (en) englishLabel else arabicLabel
 
@@ -228,17 +252,48 @@ enum class SpeedCurvePreset(
 
 data class SpeedCurvePoint(
     val positionNorm: Float, // 0f..1f (in source-span domain)
-    val speed: Float         // 0.2f..4.0f
+    val speed: Float         // 0.1f..100.0f
+)
+
+enum class SlowMoInterpolationMode(val key: String, val arabicLabel: String, val englishLabel: String) {
+    NONE("none", "إيقاف", "Off"),
+    FRAME_BLEND("frame_blend", "دمج الإطارات", "Frame Blend"),
+    OPTICAL_FLOW("optical_flow", "Optical Flow", "Optical Flow");
+
+    fun label(en: Boolean): String = if (en) englishLabel else arabicLabel
+
+    companion object {
+        fun fromKey(key: String?): SlowMoInterpolationMode =
+            entries.firstOrNull { it.key == key } ?: NONE
+    }
+}
+
+data class MotionTrackSample(
+    val timeOffsetMs: Long,
+    val xNorm: Float,
+    val yNorm: Float,
+    val confidence: Float = 1f
+)
+
+data class MotionTrackData(
+    val targetX: Float = 0.5f,
+    val targetY: Float = 0.5f,
+    val boxSize: Float = 0.16f,
+    val samples: List<MotionTrackSample> = emptyList()
 )
 
 object SpeedCurveEvaluator {
-    private const val STEPS = 40
+    private const val STEPS = 48
+    const val MIN_SPEED = 0.1f
+    const val MAX_SPEED = 100.0f
+    const val MIN_CURVE_SPEED = 0.1f
+    const val MAX_CURVE_SPEED = 100.0f
 
     fun activePoints(preset: SpeedCurvePreset, customPoints: List<SpeedCurvePoint>): List<SpeedCurvePoint> {
         if (preset == SpeedCurvePreset.NONE) return emptyList()
         val raw = if (customPoints.size >= 2) customPoints else preset.defaultPoints
         return raw.sortedBy { it.positionNorm }
-            .map { SpeedCurvePoint(it.positionNorm.coerceIn(0f, 1f), it.speed.coerceIn(0.2f, 4.0f)) }
+            .map { SpeedCurvePoint(it.positionNorm.coerceIn(0f, 1f), it.speed.coerceIn(MIN_CURVE_SPEED, MAX_CURVE_SPEED)) }
     }
 
     fun sampleSpeedAt(u: Float, points: List<SpeedCurvePoint>): Float {
@@ -253,7 +308,20 @@ object SpeedCurveEvaluator {
         val t = ((x - a.positionNorm) / span).coerceIn(0f, 1f)
         // Smooth cosine interpolation for organic velocity ramps
         val smooth = (0.5f - 0.5f * cos(PI * t)).toFloat()
-        return (a.speed + (b.speed - a.speed) * smooth).coerceIn(0.2f, 4.0f)
+        return (a.speed + (b.speed - a.speed) * smooth).coerceIn(MIN_CURVE_SPEED, MAX_CURVE_SPEED)
+    }
+
+    fun instantaneousSpeed(
+        sourceOffsetMs: Long,
+        rawSpanMs: Long,
+        baseSpeed: Float,
+        preset: SpeedCurvePreset,
+        customPoints: List<SpeedCurvePoint>
+    ): Float {
+        if (preset == SpeedCurvePreset.NONE) return baseSpeed.coerceIn(MIN_SPEED, MAX_SPEED)
+        val safeSpan = rawSpanMs.coerceAtLeast(100L)
+        val u = (sourceOffsetMs.toFloat() / safeSpan).coerceIn(0f, 1f)
+        return sampleSpeedAt(u, activePoints(preset, customPoints))
     }
 
     /**
@@ -265,9 +333,9 @@ object SpeedCurveEvaluator {
         preset: SpeedCurvePreset,
         customPoints: List<SpeedCurvePoint>
     ): Long {
-        val safeSpan = rawSpanMs.coerceAtLeast(300L)
+        val safeSpan = rawSpanMs.coerceAtLeast(100L)
         if (preset == SpeedCurvePreset.NONE) {
-            return (safeSpan / baseSpeed.coerceIn(0.25f, 4.0f)).toLong().coerceAtLeast(300L)
+            return (safeSpan / baseSpeed.coerceIn(MIN_SPEED, MAX_SPEED)).toLong().coerceAtLeast(100L)
         }
         val pts = activePoints(preset, customPoints)
         val du = 1.0 / STEPS
@@ -279,7 +347,7 @@ object SpeedCurveEvaluator {
             val inv1 = 1.0 / sampleSpeedAt(u1, pts)
             integral += 0.5 * (inv0 + inv1) * du
         }
-        return (safeSpan * integral).roundToLong().coerceAtLeast(300L)
+        return (safeSpan * integral).roundToLong().coerceAtLeast(100L)
     }
 
     /**
@@ -292,9 +360,9 @@ object SpeedCurveEvaluator {
         preset: SpeedCurvePreset,
         customPoints: List<SpeedCurvePoint>
     ): Long {
-        val safeSpan = rawSpanMs.coerceAtLeast(300L)
+        val safeSpan = rawSpanMs.coerceAtLeast(100L)
         if (preset == SpeedCurvePreset.NONE) {
-            return (localTimelineMs * baseSpeed.coerceIn(0.25f, 4.0f)).roundToLong().coerceIn(0L, safeSpan)
+            return (localTimelineMs * baseSpeed.coerceIn(MIN_SPEED, MAX_SPEED)).roundToLong().coerceIn(0L, safeSpan)
         }
         val pts = activePoints(preset, customPoints)
         val target = localTimelineMs.coerceAtLeast(0L).toDouble()
@@ -322,8 +390,11 @@ object SpeedCurveEvaluator {
 
 enum class KeyframeEasing(val key: String, val arabicLabel: String, val englishLabel: String = arabicLabel) {
     LINEAR("linear", "خطي", "Linear"),
-    EASE_IN_OUT("ease_in_out", "سلس", "Ease"),
-    OVERSHOOT("overshoot", "ارتداد حيوي", "Bounce");
+    EASE_IN("ease_in", "دخول سلس", "Ease In"),
+    EASE_OUT("ease_out", "خروج سلس", "Ease Out"),
+    EASE_IN_OUT("ease_in_out", "سلس", "Ease In/Out"),
+    OVERSHOOT("overshoot", "ارتداد حيوي", "Bounce"),
+    BEZIER("bezier", "منحنى Bezier", "Bezier");
 
     fun label(en: Boolean): String = if (en) englishLabel else arabicLabel
 
@@ -335,12 +406,16 @@ enum class KeyframeEasing(val key: String, val arabicLabel: String, val englishL
 data class VideoKeyframe(
     val id: String = UUID.randomUUID().toString(),
     val timeOffsetMs: Long,
-    val offsetX: Float = 0f,     // -0.5..0.5 normalized
-    val offsetY: Float = 0f,     // -0.5..0.5 normalized
+    val offsetX: Float = 0f,     // -0.6..0.6 normalized
+    val offsetY: Float = 0f,     // -0.6..0.6 normalized
     val scale: Float = 1f,       // 0.3..3.0
     val rotationDeg: Float = 0f, // -180..180
     val opacity: Float = 1f,     // 0..1
-    val easing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT
+    val easing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT,
+    val bezierX1: Float = 0.42f,
+    val bezierY1: Float = 0.0f,
+    val bezierX2: Float = 0.58f,
+    val bezierY2: Float = 1.0f
 )
 
 data class EvaluatedTransform(
@@ -368,7 +443,7 @@ object KeyframeInterpolator {
         val b = sorted[rightIdx]
         val span = (b.timeOffsetMs - a.timeOffsetMs).coerceAtLeast(1L).toFloat()
         val rawT = ((localTimeMs - a.timeOffsetMs) / span).coerceIn(0f, 1f)
-        val t = applyEasing(rawT, b.easing)
+        val t = applyEasing(rawT, b.easing, b.bezierX1, b.bezierY1, b.bezierX2, b.bezierY2)
         return EvaluatedTransform(
             offsetX = lerp(a.offsetX, b.offsetX, t),
             offsetY = lerp(a.offsetY, b.offsetY, t),
@@ -378,13 +453,84 @@ object KeyframeInterpolator {
         )
     }
 
-    private fun applyEasing(t: Float, easing: KeyframeEasing): Float = when (easing) {
+    fun applyEasing(
+        t: Float,
+        easing: KeyframeEasing,
+        x1: Float = 0.42f,
+        y1: Float = 0f,
+        x2: Float = 0.58f,
+        y2: Float = 1f
+    ): Float = when (easing) {
         KeyframeEasing.LINEAR -> t
+        KeyframeEasing.EASE_IN -> t * t * t
+        KeyframeEasing.EASE_OUT -> {
+            val inv = 1f - t
+            1f - inv * inv * inv
+        }
         KeyframeEasing.EASE_IN_OUT -> (0.5f - 0.5f * cos(PI * t)).toFloat()
         KeyframeEasing.OVERSHOOT -> {
             val back = t - 1f
             1f + 2.2f * back * back * back + 1.2f * back * back
         }
+        KeyframeEasing.BEZIER -> solveCubicBezier(
+            x = t.coerceIn(0f, 1f),
+            x1 = x1.coerceIn(0f, 1f),
+            y1 = y1.coerceIn(-0.5f, 1.5f),
+            x2 = x2.coerceIn(0f, 1f),
+            y2 = y2.coerceIn(-0.5f, 1.5f)
+        )
+    }
+
+    /**
+     * Evaluates y(x) of the CSS/CapCut cubic-bezier(x1, y1, x2, y2) curve using Newton-Raphson
+     * with a guaranteed bisection fallback for stability.
+     */
+    fun solveCubicBezier(x: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        if (x <= 0f) return 0f
+        if (x >= 1f) return 1f
+        val cx = 3.0 * x1
+        val bx = 3.0 * (x2 - x1) - cx
+        val ax = 1.0 - cx - bx
+
+        val cy = 3.0 * y1
+        val by = 3.0 * (y2 - y1) - cy
+        val ay = 1.0 - cy - by
+
+        fun sampleX(u: Double) = ((ax * u + bx) * u + cx) * u
+        fun sampleY(u: Double) = ((ay * u + by) * u + cy) * u
+        fun sampleDerivX(u: Double) = (3.0 * ax * u + 2.0 * bx) * u + cx
+
+        var u = x.toDouble()
+        for (i in 0 until 8) {
+            val err = sampleX(u) - x
+            if (kotlin.math.abs(err) < 1e-6) return sampleY(u).toFloat()
+            val d = sampleDerivX(u)
+            if (kotlin.math.abs(d) < 1e-6) break
+            u -= err / d
+        }
+        var lo = 0.0
+        var hi = 1.0
+        u = x.toDouble()
+        for (i in 0 until 24) {
+            val sx = sampleX(u)
+            if (kotlin.math.abs(sx - x) < 1e-6) break
+            if (x > sx) lo = u else hi = u
+            u = 0.5 * (lo + hi)
+        }
+        return sampleY(u).toFloat()
+    }
+
+    fun copyAtOffset(source: VideoKeyframe, newOffsetMs: Long): VideoKeyframe =
+        source.copy(id = UUID.randomUUID().toString(), timeOffsetMs = newOffsetMs.coerceAtLeast(0L))
+
+    fun shiftAll(keyframes: List<VideoKeyframe>, deltaMs: Long, maxDurationMs: Long): List<VideoKeyframe> =
+        keyframes.map { it.copy(timeOffsetMs = (it.timeOffsetMs + deltaMs).coerceIn(0L, maxDurationMs.coerceAtLeast(0L))) }
+            .sortedBy { it.timeOffsetMs }
+
+    fun scaleTiming(keyframes: List<VideoKeyframe>, factor: Float, maxDurationMs: Long): List<VideoKeyframe> {
+        val f = factor.coerceIn(0.2f, 5.0f)
+        return keyframes.map { it.copy(timeOffsetMs = (it.timeOffsetMs * f).roundToLong().coerceIn(0L, maxDurationMs.coerceAtLeast(0L))) }
+            .sortedBy { it.timeOffsetMs }
     }
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
@@ -542,11 +688,13 @@ data class VideoTrackClip(
     val stabilizationStrength: Float = 0f,
     val beauty: BeautySettings = BeautySettings(),
     val opacity: Float = 1f,
-    val blendMode: String = "normal"
+    val blendMode: String = "normal",
+    val slowMoMode: SlowMoInterpolationMode = SlowMoInterpolationMode.NONE,
+    val motionTrack: MotionTrackData? = null
 ) {
     val effectiveDurationMs: Long
         get() {
-            val rawSpan = (trimEndMs - trimStartMs).coerceAtLeast(300L)
+            val rawSpan = (trimEndMs - trimStartMs).coerceAtLeast(100L)
             return SpeedCurveEvaluator.effectiveDurationMs(rawSpan, speed, speedCurvePreset, speedCurvePoints)
         }
 }
@@ -566,7 +714,12 @@ enum class TextAnimationStyle(val key: String, val arabicLabel: String, val engl
     ICE_TEXT("ice_text", "جليدي بارد", "Ice"),
     EXPLODE_SCATTER("explode_scatter", "انفجار وانتشار", "Burst"),
     HANDWRITING("handwriting", "كتابة يدوية", "Write On"),
-    CINEMATIC_TRACKING("cinematic_tracking", "سينمائي واسع", "Cinematic");
+    CINEMATIC_TRACKING("cinematic_tracking", "سينمائي واسع", "Cinematic"),
+    FADE_IN_OUT("fade_in_out", "تلاشي دخول وخروج", "Fade In/Out"),
+    GLOW_SHADOW("glow_shadow", "توهج وظل عميق", "Glow & Shadow"),
+    WAVE_FLOAT("wave_float", "تموج عائم", "Wave Float"),
+    GLITCH_TEXT("glitch_text", "نص متقطع رقمي", "Glitch Text"),
+    CINEMATIC_TITLE("cinematic_title", "عنوان سينمائي", "Cinema Title");
 
     fun label(en: Boolean): String = if (en) englishLabel else arabicLabel
 
@@ -594,7 +747,33 @@ data class TextOverlayItem(
     val rotationDeg: Float = 0f,
     val opacity: Float = 1f,
     val letterSpacing: Float = 0f,
-    val keyframes: List<VideoKeyframe> = emptyList()
+    val keyframes: List<VideoKeyframe> = emptyList(),
+    val shadowColorHex: Long = 0xCC000000L,
+    val shadowRadius: Float = 0f,
+    val animSpeed: Float = 1f
+)
+
+data class TextStyleTemplate(
+    val id: String,
+    val nameAr: String,
+    val nameEn: String,
+    val sampleTextAr: String,
+    val fontKey: String,
+    val animation: TextAnimationStyle,
+    val textColorHex: Long,
+    val bgColorHex: Long,
+    val strokeColorHex: Long = 0xFF000000L,
+    val strokeWidth: Float = 0f,
+    val fontSizeSp: Float = 26f,
+    val letterSpacing: Float = 0f,
+    val isBold: Boolean = true,
+    val category: TextTemplateCategory = TextTemplateCategory.CINEMATIC,
+    val sampleTextEn: String = sampleTextAr,
+    val shadowColorHex: Long = 0xCC000000L,
+    val shadowRadius: Float = 4f,
+    val animSpeed: Float = 1f,
+    val durationMs: Long = 3000L,
+    val isBeatSynced: Boolean = false
 )
 
 data class StickerOverlayItem(
@@ -630,6 +809,24 @@ enum class SfxWaveStyle(val key: String) {
     CARTOON_BOING("boing"),
     CARTOON_POP("pop"),
     ECHO_PING("echo_ping"),
+    REVERSE_WHOOSH("reverse_whoosh"),
+    SUB_DROP("sub_drop"),
+    REVERB_HIT("reverb_hit"),
+    BEAT_STOMP("beat_stomp"),
+    BEAT_SNAP("beat_snap"),
+    FAST_SWISH("fast_swish"),
+    SLOW_DRONE("slow_drone"),
+    HEARTBEAT("heartbeat"),
+    TAPE_STOP("tape_stop"),
+    CINEMATIC_BRAAM("cinematic_braam"),
+    CAMERA_FLASH("camera_flash"),
+    SPARKLE_MAGIC("sparkle_magic"),
+    VINYL_CRACKLE("vinyl_crackle"),
+    GLASS_SHATTER("glass_shatter"),
+    WATER_SPLASH("water_splash"),
+    FIRE_CRACKLE("fire_crackle"),
+    CLOCK_TICK("clock_tick"),
+    SWOOSH_DEEP("swoosh_deep"),
     CUSTOM_FILE("custom");
 
     companion object {
@@ -644,7 +841,12 @@ enum class VoiceFilterPreset(val key: String, val arabicLabel: String, val engli
     RADIO("radio", "راديو", "Radio"),
     DEEP("deep", "عميق", "Deep"),
     HIGH("high", "حاد", "High"),
-    ECHO_HALL("voice_fx", "صدى قاعة", "Hall Echo");
+    ECHO_HALL("voice_fx", "صدى قاعة", "Hall Echo"),
+    REVERB("reverb", "ارتداد واسع", "Reverb"),
+    ROBOT("robot", "روبوت", "Robot"),
+    MEGAPHONE("megaphone", "مكبر صوت", "Megaphone"),
+    WARM_BASS("warm_bass", "باس دافئ", "Warm Bass"),
+    CLARITY_PRO("clarity_pro", "وضوح فائق", "Clarity Pro");
 
     fun label(en: Boolean): String = if (en) englishLabel else arabicLabel
 
@@ -668,7 +870,8 @@ data class AudioTrackClip(
     val echoEnabled: Boolean = false,
     val audioFilter: String = "none",
     val noiseReduction: Boolean = false,
-    val voiceEnhance: Boolean = false
+    val voiceEnhance: Boolean = false,
+    val reversed: Boolean = false
 )
 
 enum class EffectCategory(
@@ -677,26 +880,26 @@ enum class EffectCategory(
     val orderNumber: Int,
     val englishTitle: String = arabicTitle
 ) {
-    VISUAL_FX("visual_fx", "التأثيرات البصرية", 1, "Visual FX"),
+    VISUAL_FX("visual_fx", "أساسي وبصري", 1, "Basic & Visual"),
     TRANSITION("transition", "الانتقالات", 2, "Transitions"),
-    FILTER_LUT("filter_lut", "الفلاتر وتصحيح الألوان", 3, "Filters & LUT"),
-    LIGHT_LEAK("light_leak", "الإضاءة والتسربات", 4, "Light & Neon"),
-    CINEMATIC("cinematic", "التأثيرات السينمائية", 5, "Cinematic"),
+    FILTER_LUT("filter_lut", "الفلاتر والألوان", 3, "Filters & LUT"),
+    LIGHT_LEAK("light_leak", "الإضاءة والتسربات", 4, "Light Effect"),
+    CINEMATIC("cinematic", "ريترو وظلال وسينما", 5, "Retro & Shadow"),
     MOTION_SHAKE("motion_shake", "الحركة والاهتزاز", 6, "Motion & Shake"),
-    TEXT_ANIM("text_anim", "تأثيرات النصوص", 7, "Text FX"),
-    ARABIC_LETTERS("arabic_letters", "الحروف والخط العربي", 8, "Arabic Script"),
-    THREE_D("three_d", "تأثيرات ثلاثية الأبعاد 3D", 9, "3D Effects"),
-    FIRE_SMOKE_LIGHTNING("fire_smoke_lightning", "النار والدخان والبرق", 10, "Fire & Smoke"),
-    PARTICLES("particles", "الجزيئات والثلج والشرار", 11, "Particles"),
-    GLITCH_DIGITAL("glitch_digital", "الجليتش والخلل الرقمي", 12, "Glitch"),
-    CAMERA_ZOOM("camera_zoom", "الكاميرا والزوم والعدسة", 13, "Camera & Lens"),
-    FRAME_OVERLAY("frame_overlay", "الإطارات والطبقات", 14, "Frames"),
-    AUDIO_SFX("audio_sfx", "المؤثرات الصوتية SFX", 15, "Audio SFX"),
-    AUDIO_VOICE_FX("audio_voice_fx", "معالجة الصوت والصدى", 16, "Voice FX"),
-    PHOTO_FX("photo_fx", "تأثيرات الصور والبورتريه", 17, "Photo & Beauty"),
-    VIDEO_FX("video_fx", "تأثيرات الفيديو المتقدمة", 18, "Pro Video FX"),
-    ANIME_GAMING("anime_gaming", "الأنمي والكرتون والألعاب", 19, "Anime & Gaming"),
-    ADS_PROMO("ads_promo", "الإعلانات والريلز", 20, "Ads & Reels");
+    TEXT_ANIM("text_anim", "مؤثرات النصوص", 7, "Text Effects"),
+    ARABIC_LETTERS("arabic_letters", "الخط العربي والزخرفة", 8, "Arabic Script"),
+    THREE_D("three_d", "ثلاثي الأبعاد 3D", 9, "3D & Depth"),
+    FIRE_SMOKE_LIGHTNING("fire_smoke_lightning", "الطبيعة والطقس والنار", 10, "Nature & Elements"),
+    PARTICLES("particles", "الحفلات والشرر", 11, "Party & Spark"),
+    GLITCH_DIGITAL("glitch_digital", "الجليتش والتلفاز", 12, "Glitch & TV"),
+    CAMERA_ZOOM("camera_zoom", "العدسة والكاميرا", 13, "Lens & Camera"),
+    FRAME_OVERLAY("frame_overlay", "الافتتاح والإطارات", 14, "Opening & Frames"),
+    AUDIO_SFX("audio_sfx", "المؤثرات الصوتية SFX", 15, "Sound Effects"),
+    AUDIO_VOICE_FX("audio_voice_fx", "فلاتر الصوت والصدى", 16, "Voice Effects"),
+    PHOTO_FX("photo_fx", "الجسم والوجه", 17, "Body & Face"),
+    VIDEO_FX("video_fx", "التشويه وتقسيم الشاشة", 18, "Distortion & Split"),
+    ANIME_GAMING("anime_gaming", "الكوميك والأنمي", 19, "Comic & Gaming"),
+    ADS_PROMO("ads_promo", "النادي الليلي والريلز", 20, "Nightclub & Reels");
 
     val numberedTitle: String get() = "$orderNumber. $arabicTitle"
     fun title(en: Boolean): String = if (en) "$orderNumber. $englishTitle" else numberedTitle
@@ -706,12 +909,27 @@ enum class EffectCategory(
     }
 }
 
+enum class EffectDirectionMode(val key: String) {
+    NONE("none"),
+    FOUR_WAY("four_way"),
+    IN_OUT("in_out"),
+    ROTATION_CW_CCW("cw_ccw"),
+    HORIZONTAL_VERTICAL("h_v"),
+    MIRROR_MODES("mirror"),
+    ANGLE_360("angle_360"),
+    SPLIT_MERGE("split_merge"),
+    REVERSE_ONLY("reverse_only");
+
+    val showsControls: Boolean get() = this != NONE
+}
+
 data class EffectTweakParams(
     val intensity: Float = 0.75f,   // 0..1
     val speed: Float = 1.0f,        // 0.25..2.5
     val tintColorHex: Long = 0xFF10B981,
     val directionDeg: Float = 0f,   // 0..360
-    val durationMs: Long = 2500L
+    val durationMs: Long = 2500L,
+    val reversed: Boolean = false
 )
 
 data class EffectPreset(
@@ -727,10 +945,19 @@ data class EffectPreset(
     val catalogIndex: Int = 0,
     val isOfficialImported: Boolean = false,
     val sourcePackId: String = "",
-    val licenseLabel: String = ""
+    val licenseLabel: String = "Sham AI Native (Original)",
+    val oppositePresetId: String = "",
+    val englishTitle: String = "",
+    val subtitleEn: String = "",
+    val directionMode: EffectDirectionMode = EffectDirectionMode.NONE,
+    val pairedSfxStyle: SfxWaveStyle? = null,
+    val pairedSfxPitch: Float = 1.0f
 ) {
     val formattedCode: String
-        get() = if (catalogIndex > 0) "#${catalogIndex.toString().padStart(4, '0')}" else ""
+        get() = if (catalogIndex > 0) "#${catalogIndex.toString().padStart(3, '0')}" else ""
+
+    fun displayTitle(en: Boolean): String = if (en && englishTitle.isNotBlank()) englishTitle else titleAr
+    fun displaySubtitle(en: Boolean): String = if (en && subtitleEn.isNotBlank()) subtitleEn else subtitleAr
 }
 
 data class OfficialEffectPack(
@@ -818,7 +1045,8 @@ sealed interface VideoExportState {
         val durationMs: Long,
         val includedAudio: Boolean = false,
         val fileSizeBytes: Long = 0L,
-        val includedWatermark: Boolean = false
+        val includedWatermark: Boolean = false,
+        val statusNote: String = ""
     ) : VideoExportState
     data class Failed(val errorMessage: String) : VideoExportState
 }

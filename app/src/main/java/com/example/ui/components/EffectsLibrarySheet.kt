@@ -18,8 +18,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,10 +41,14 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Check
@@ -87,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.studio.EffectAnimatedThumbnail
 import com.example.ui.components.studio.EffectsInlineAdjustBar
 import com.example.ui.components.studio.EffectsOfficialPacksPane
+import com.example.ui.components.studio.PreviewModelAvatar
 import com.example.ui.components.studio.StudioThemeTokens
 import com.example.ui.theme.ShamObsidian
 import com.example.ui.theme.ShamSilverBright
@@ -94,15 +101,20 @@ import com.example.ui.theme.ShamSilverMuted
 import com.example.video.AppliedEffectLayer
 import com.example.video.EffectCategory
 import com.example.video.EffectChainTemplate
+import com.example.video.EffectDirectionMode
 import com.example.video.EffectPreset
+import com.example.video.EffectThemeCollection
 import com.example.video.EffectTweakParams
+import com.example.video.EffectsCatalogEngine
 import com.example.video.OfficialEffectPack
+import com.example.video.PreviewModelPose
+import kotlin.math.roundToInt
 
 enum class EffectsGroupTab(val ar: String, val en: String) {
     VIDEO("فيديو", "Video"),
     BODY_FACE("جسم ووجه", "Body"),
     PHOTO("صور", "Photo"),
-    OFFICIAL("حزم رسمية", "Official")
+    OFFICIAL("حزم مرخّصة", "Licensed")
 }
 
 private val BodyFaceCategories = listOf(
@@ -161,6 +173,9 @@ fun EffectsLibrarySheet(
     onUpdateActiveLayer: (String, (AppliedEffectLayer) -> AppliedEffectLayer) -> Unit = { _, _ -> },
     onDeleteActiveLayer: (String) -> Unit = {},
     initialGroupTab: EffectsGroupTab = EffectsGroupTab.VIDEO,
+    sfxPreviewEnabled: Boolean = true,
+    onToggleSfxPreview: () -> Unit = {},
+    onAddPairedSfx: (EffectPreset) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onDismiss() }
@@ -168,7 +183,7 @@ fun EffectsLibrarySheet(
     var groupTab by remember(initialGroupTab, initialCategory) {
         mutableStateOf(
             when {
-                initialCategory == EffectCategory.PHOTO_FX -> EffectsGroupTab.PHOTO
+                initialCategory == EffectCategory.PHOTO_FX -> EffectsGroupTab.BODY_FACE
                 initialCategory != null -> EffectsGroupTab.VIDEO
                 else -> initialGroupTab
             }
@@ -179,9 +194,12 @@ fun EffectsLibrarySheet(
         mutableStateOf(initialCategory?.key ?: "trending")
     }
     var searchQuery by remember { mutableStateOf("") }
-    var visibleLimit by remember { mutableIntStateOf(48) }
+    var visibleLimit by remember { mutableIntStateOf(24) }
+    var use30Themes by remember { mutableStateOf(false) }
+    var selectedThemeKey by remember { mutableStateOf(EffectThemeCollection.all30.first().key) }
     var showAiBar by remember { mutableStateOf(false) }
     var aiPrompt by remember { mutableStateOf("") }
+    var modelPose by remember { mutableStateOf(PreviewModelPose.AUTO) }
 
     var selectedPreset by remember { mutableStateOf<EffectPreset?>(null) }
     var showAdjustBar by remember { mutableStateOf(false) }
@@ -189,9 +207,11 @@ fun EffectsLibrarySheet(
     var tweakSpeed by remember { mutableFloatStateOf(1.0f) }
     var tweakDurationMs by remember { mutableLongStateOf(2500L) }
     var tweakColorHex by remember { mutableLongStateOf(0xFF00E676L) }
+    var tweakDirectionDeg by remember { mutableFloatStateOf(0f) }
+    var tweakReversed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(searchQuery, selectedSubTab, groupTab, onlyOfficialMode) {
-        visibleLimit = 48
+    LaunchedEffect(searchQuery, selectedSubTab, groupTab, onlyOfficialMode, use30Themes, selectedThemeKey) {
+        visibleLimit = 24
     }
 
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -221,18 +241,23 @@ fun EffectsLibrarySheet(
         }
     }
 
-    val filteredPresets = remember(presets, searchQuery, selectedSubTab, groupTab, favoriteIds, recentIds, onlyOfficialMode) {
+    val filteredPresets = remember(presets, searchQuery, selectedSubTab, groupTab, favoriteIds, recentIds, onlyOfficialMode, use30Themes, selectedThemeKey) {
         val base = if (onlyOfficialMode) presets.filter { it.isOfficialImported } else presets
         val q = searchQuery.trim().lowercase()
         if (q.isNotEmpty()) {
-            // Search across all matching presets regardless of tab
             base.filter {
                 it.titleAr.lowercase().contains(q) ||
                     it.subtitleAr.lowercase().contains(q) ||
+                    it.englishTitle.lowercase().contains(q) ||
+                    it.subtitleEn.lowercase().contains(q) ||
                     it.id.lowercase().contains(q) ||
                     it.category.englishTitle.lowercase().contains(q) ||
                     it.category.arabicTitle.lowercase().contains(q)
             }
+        } else if (use30Themes && groupTab == EffectsGroupTab.VIDEO) {
+            val theme = EffectThemeCollection.all30.firstOrNull { it.key == selectedThemeKey }
+                ?: EffectThemeCollection.all30.first()
+            EffectThemeCollection.resolvePresets(theme, base)
         } else {
             when (selectedSubTab) {
                 "fav" -> base.filter { it.id in favoriteIds }
@@ -243,7 +268,11 @@ fun EffectsLibrarySheet(
                 }
                 "trending" -> {
                     val allowed = groupCategories.toSet()
-                    base.filter { it.category in allowed }
+                    val matching = base.filter { it.category in allowed }
+                    if (groupTab == EffectsGroupTab.VIDEO) {
+                        val rank = EffectsCatalogEngine.trendingPresetIds.withIndex().associate { it.value to it.index }
+                        matching.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+                    } else matching
                 }
                 else -> {
                     val cat = EffectCategory.entries.firstOrNull { it.key == selectedSubTab }
@@ -253,7 +282,14 @@ fun EffectsLibrarySheet(
         }
     }
 
-    fun pushLiveTweaks(intensity: Float, speed: Float, durMs: Long, tint: Long) {
+    fun pushLiveTweaks(
+        intensity: Float,
+        speed: Float,
+        durMs: Long,
+        tint: Long,
+        dirDeg: Float = tweakDirectionDeg,
+        rev: Boolean = tweakReversed
+    ) {
         val targetLayer = activeEffectLayer?.takeIf { selectedPreset?.id == it.presetId }
         if (targetLayer != null) {
             onUpdateActiveLayer(targetLayer.id) { layer ->
@@ -263,7 +299,9 @@ fun EffectsLibrarySheet(
                         intensity = intensity,
                         speed = speed,
                         tintColorHex = tint,
-                        durationMs = durMs
+                        durationMs = durMs,
+                        directionDeg = dirDeg,
+                        reversed = rev
                     )
                 )
             }
@@ -271,9 +309,9 @@ fun EffectsLibrarySheet(
     }
 
     Surface(
-        color = StudioThemeTokens.SheetBg,
-        contentColor = ShamSilverBright,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        color = StudioThemeTokens.CapCutSheetBg,
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
         tonalElevation = 8.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -281,13 +319,22 @@ fun EffectsLibrarySheet(
             .testTag("effects_library_sheet")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Crisp neon emerald-to-blue top accent bar
+            // Subtle CapCut-style hairline top border + drag handle indicator
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(StudioThemeTokens.BrandGradient)
-            )
+                    .background(StudioThemeTokens.CapCutSheetBg)
+                    .padding(top = 5.dp, bottom = 1.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(StudioThemeTokens.CapCutSheetDivider)
+                )
+            }
 
             // 1. Top CapCut Header: Close | Group Segmented Tabs | Confirm
             Row(
@@ -298,7 +345,7 @@ fun EffectsLibrarySheet(
                     .padding(horizontal = 4.dp)
             ) {
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("effects_close_btn")) {
-                    Icon(Icons.Outlined.Close, contentDescription = if (isEnglish) "Close" else "إغلاق", tint = ShamSilverBright, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Close, contentDescription = if (isEnglish) "Close" else "إغلاق", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
                 }
                 Row(
                     horizontalArrangement = Arrangement.Center,
@@ -326,22 +373,22 @@ fun EffectsLibrarySheet(
                                 text = if (isEnglish) tab.en else tab.ar,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) Color.White else ShamSilverMuted,
+                                color = if (active) Color.White else StudioThemeTokens.CapCutSheetTextMuted,
                                 maxLines = 1
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(3.dp))
                             Box(
                                 modifier = Modifier
                                     .width(if (active) 18.dp else 0.dp)
-                                    .height(2.dp)
+                                    .height(2.5.dp)
                                     .clip(CircleShape)
-                                    .background(StudioThemeTokens.BrandGradient)
+                                    .background(Color.White)
                             )
                         }
                     }
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("effects_confirm_btn")) {
-                    Icon(Icons.Outlined.Check, contentDescription = if (isEnglish) "Done" else "تأكيد", tint = StudioThemeTokens.AccentPrimary, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Check, contentDescription = if (isEnglish) "Done" else "تأكيد", tint = StudioThemeTokens.CapCutSheetAccent, modifier = Modifier.size(22.dp))
                 }
             }
 
@@ -350,14 +397,14 @@ fun EffectsLibrarySheet(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(StudioThemeTokens.CyanNeon.copy(alpha = 0.14f))
+                        .background(StudioThemeTokens.CapCutSheetAccent.copy(alpha = 0.14f))
                         .padding(vertical = 3.dp)
                 ) {
                     Text(
                         text = if (isEnglish) "Replace Mode — tap any effect to swap in place" else "وضع الاستبدال — اضغط على أي تأثير لاستبداله بنفس التوقيت",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = StudioThemeTokens.CyanNeon
+                        color = StudioThemeTokens.CapCutSheetAccent
                     )
                 }
             }
@@ -376,8 +423,8 @@ fun EffectsLibrarySheet(
                         .weight(1f)
                         .height(36.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(StudioThemeTokens.TileBg)
-                        .border(1.dp, StudioThemeTokens.DividerSubtle, RoundedCornerShape(18.dp))
+                        .background(StudioThemeTokens.CapCutSheetTile)
+                        .border(0.8.dp, StudioThemeTokens.CapCutSheetDivider, RoundedCornerShape(18.dp))
                         .padding(horizontal = 10.dp)
                 ) {
                     Icon(Icons.Outlined.Search, contentDescription = null, tint = ShamSilverMuted, modifier = Modifier.size(16.dp))
@@ -413,10 +460,36 @@ fun EffectsLibrarySheet(
                             contentDescription = if (isEnglish) "Clear" else "مسح",
                             tint = ShamSilverMuted,
                             modifier = Modifier
-                                .size(16.dp)
+                                .minimumInteractiveComponentSize()
                                 .clickable { searchQuery = "" }
+                                .size(16.dp)
                         )
+                    } else if (groupTab != EffectsGroupTab.OFFICIAL && selectedSubTab != "templates") {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "${filteredPresets.size}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ShamSilverMuted
+                            )
+                        }
                     }
+                }
+                IconButton(
+                    onClick = onToggleSfxPreview,
+                    modifier = Modifier.testTag("effects_toggle_sfx_preview_btn")
+                ) {
+                    Icon(
+                        imageVector = if (sfxPreviewEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+                        contentDescription = if (isEnglish) "Toggle effect sound preview" else "تشغيل أو كتم معاينة صوت المؤثر",
+                        tint = if (sfxPreviewEnabled) StudioThemeTokens.AccentPrimary else ShamSilverMuted,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
                 IconButton(
                     onClick = {
@@ -515,47 +588,111 @@ fun EffectsLibrarySheet(
                 val subTabs = remember(groupCategories, isEnglish) {
                     buildList {
                         add("trending" to if (isEnglish) "Trending" else "الرائج")
+                        groupCategories.forEach { cat ->
+                            add(
+                                cat.key to if (isEnglish) {
+                                    "${cat.orderNumber}. ${cat.englishTitle}"
+                                } else {
+                                    "${cat.orderNumber}. ${cat.arabicTitle}"
+                                }
+                            )
+                        }
                         add("imported" to if (isEnglish) "Imported" else "المستوردة")
                         add("recent" to if (isEnglish) "Recent" else "الأخيرة")
-                        groupCategories.forEach { cat ->
-                            add(cat.key to if (isEnglish) cat.englishTitle else cat.arabicTitle)
-                        }
                     }
                 }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(subTabs, key = { it.first }) { (key, label) ->
-                        val active = selectedSubTab == key
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable { selectedSubTab = key }
-                                .padding(vertical = 6.dp)
-                                .testTag("effect_cat_$key")
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                color = if (active) Color.White else ShamSilverMuted,
-                                maxLines = 1
-                            )
-                            Spacer(Modifier.height(3.dp))
+                    if (groupTab == EffectsGroupTab.VIDEO) {
+                        item(key = "toggle_30_themes") {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .width(if (active) 22.dp else 0.dp)
-                                    .height(2.5.dp)
-                                    .clip(CircleShape)
-                                    .background(StudioThemeTokens.BrandGradient)
-                            )
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (use30Themes) StudioThemeTokens.AccentPrimary else StudioThemeTokens.CapCutSheetTile)
+                                    .border(
+                                        1.dp,
+                                        if (use30Themes) StudioThemeTokens.AccentPrimary else StudioThemeTokens.AccentPrimary.copy(alpha = 0.45f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable { use30Themes = !use30Themes }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("effects_toggle_30_themes_btn")
+                            ) {
+                                Text(
+                                    text = if (isEnglish) "30 Themes" else "30 تصنيف",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (use30Themes) Color.Black else StudioThemeTokens.AccentPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    if (use30Themes && groupTab == EffectsGroupTab.VIDEO) {
+                        items(EffectThemeCollection.all30, key = { "th_${it.key}" }) { theme ->
+                            val active = selectedThemeKey == theme.key
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { selectedThemeKey = theme.key }
+                                    .padding(vertical = 6.dp)
+                                    .testTag("effect_theme_${theme.key}")
+                            ) {
+                                Text(
+                                    text = theme.label(isEnglish),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (active) StudioThemeTokens.AccentPrimary else StudioThemeTokens.CapCutSheetTextMuted,
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (active) 20.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .clip(CircleShape)
+                                        .background(StudioThemeTokens.AccentPrimary)
+                                )
+                            }
+                        }
+                    } else {
+                        items(subTabs, key = { it.first }) { (key, label) ->
+                            val active = selectedSubTab == key
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { selectedSubTab = key }
+                                    .padding(vertical = 6.dp)
+                                    .testTag("effect_cat_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (active) Color.White else StudioThemeTokens.CapCutSheetTextMuted,
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (active) 20.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .clip(CircleShape)
+                                        .background(StudioThemeTokens.AccentPrimary)
+                                )
+                            }
                         }
                     }
                 }
-                HorizontalDivider(color = StudioThemeTokens.DividerSubtle.copy(alpha = 0.6f))
+                HorizontalDivider(color = StudioThemeTokens.CapCutSheetDivider)
 
                 // 4. Inline Adjust bar (on 2nd tap of active tile)
                 AnimatedVisibility(
@@ -602,7 +739,9 @@ fun EffectsLibrarySheet(
                                     intensity = tweakIntensity,
                                     speed = tweakSpeed,
                                     tintColorHex = tweakColorHex,
-                                    durationMs = tweakDurationMs
+                                    durationMs = tweakDurationMs,
+                                    directionDeg = tweakDirectionDeg,
+                                    reversed = tweakReversed
                                 )
                                 if (matchingLayer == null) {
                                     if (replaceLayerId != null) onReplaceEffect(replaceLayerId, preset, tweaks)
@@ -610,7 +749,94 @@ fun EffectsLibrarySheet(
                                 }
                                 showAdjustBar = false
                             },
-                            isEnglish = isEnglish
+                            isEnglish = isEnglish,
+                            directionDeg = tweakDirectionDeg,
+                            reversed = tweakReversed,
+                            onDirectionChange = {
+                                tweakDirectionDeg = it
+                                pushLiveTweaks(tweakIntensity, tweakSpeed, tweakDurationMs, tweakColorHex, dirDeg = it)
+                            },
+                            onToggleReversed = {
+                                tweakReversed = it
+                                pushLiveTweaks(tweakIntensity, tweakSpeed, tweakDurationMs, tweakColorHex, rev = it)
+                            },
+                            hasOppositePreset = preset.oppositePresetId.isNotBlank(),
+                            onApplyOpposite = {
+                                val opp = EffectsCatalogEngine.findById(preset.oppositePresetId)
+                                if (opp != null) {
+                                    val oppTweaks = opp.defaultTweaks.copy(
+                                        intensity = tweakIntensity,
+                                        speed = tweakSpeed,
+                                        durationMs = tweakDurationMs
+                                    )
+                                    selectedPreset = opp
+                                    tweakDirectionDeg = oppTweaks.directionDeg
+                                    tweakReversed = oppTweaks.reversed
+                                    tweakColorHex = oppTweaks.tintColorHex
+                                    val targetId = replaceLayerId ?: matchingLayer?.id
+                                    if (targetId != null) onReplaceEffect(targetId, opp, oppTweaks)
+                                    else onApplyEffect(opp, oppTweaks)
+                                }
+                            },
+                            onSelectDirectionPreset = { deg ->
+                                val norm = ((deg % 360) + 360) % 360
+                                val fourWay = EffectsCatalogEngine.fourWaySiblingFor(preset.id, norm)
+                                val curtainSiblingId = when (preset.id) {
+                                    "op_horiz" -> if (norm == 90) "op_vert" else null
+                                    "op_vert" -> if (norm == 0) "op_horiz" else null
+                                    "op_close_horiz" -> if (norm == 90) "op_close_vert" else null
+                                    "op_close_vert" -> if (norm == 0) "op_close_horiz" else null
+                                    else -> null
+                                }
+                                val oppPreset = preset.oppositePresetId.takeIf { it.isNotBlank() }
+                                    ?.let { EffectsCatalogEngine.findById(it) }
+                                val oppMatches = oppPreset != null &&
+                                    preset.directionMode in setOf(
+                                        EffectDirectionMode.IN_OUT,
+                                        EffectDirectionMode.ROTATION_CW_CCW,
+                                        EffectDirectionMode.HORIZONTAL_VERTICAL,
+                                        EffectDirectionMode.SPLIT_MERGE
+                                    ) &&
+                                    (((oppPreset.defaultTweaks.directionDeg.roundToInt() % 360) + 360) % 360) == norm &&
+                                    curtainSiblingId == null
+                                val targetSibling = when {
+                                    fourWay != null && fourWay.id != preset.id -> fourWay
+                                    curtainSiblingId != null -> EffectsCatalogEngine.findById(curtainSiblingId)
+                                    oppMatches -> oppPreset
+                                    else -> null
+                                }
+                                if (targetSibling != null) {
+                                    val nextTweaks = targetSibling.defaultTweaks.copy(
+                                        intensity = tweakIntensity,
+                                        speed = tweakSpeed,
+                                        durationMs = tweakDurationMs
+                                    )
+                                    selectedPreset = targetSibling
+                                    tweakDirectionDeg = nextTweaks.directionDeg
+                                    tweakReversed = nextTweaks.reversed
+                                    tweakColorHex = nextTweaks.tintColorHex
+                                    val targetId = replaceLayerId ?: matchingLayer?.id
+                                    if (targetId != null) onReplaceEffect(targetId, targetSibling, nextTweaks)
+                                    else onApplyEffect(targetSibling, nextTweaks)
+                                } else {
+                                    val nextRev = if (preset.directionMode == EffectDirectionMode.ROTATION_CW_CCW) {
+                                        norm == 180
+                                    } else if (preset.directionMode == EffectDirectionMode.IN_OUT || preset.directionMode == EffectDirectionMode.SPLIT_MERGE) {
+                                        norm == 180
+                                    } else tweakReversed
+                                    tweakDirectionDeg = norm.toFloat()
+                                    tweakReversed = nextRev
+                                    pushLiveTweaks(
+                                        tweakIntensity,
+                                        tweakSpeed,
+                                        tweakDurationMs,
+                                        tweakColorHex,
+                                        dirDeg = norm.toFloat(),
+                                        rev = nextRev
+                                    )
+                                }
+                            },
+                            onAddPairedSfx = { onAddPairedSfx(preset) }
                         )
                     }
                 }
@@ -632,7 +858,7 @@ fun EffectsLibrarySheet(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(chainTemplates, key = { it.id }) { tpl ->
-                                Surface(color = StudioThemeTokens.TileBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Surface(color = StudioThemeTokens.CapCutSheetTile, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(10.dp)) {
                                         Column(Modifier.weight(1f)) {
                                             Text(tpl.titleAr, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -672,143 +898,272 @@ fun EffectsLibrarySheet(
                     }
                 } else {
                     val displayed = remember(filteredPresets, visibleLimit) { filteredPresets.take(visibleLimit) }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(displayed, key = { it.id }) { preset ->
-                            val isSelected = selectedPreset?.id == preset.id ||
-                                (selectedPreset == null && activeEffectLayer?.presetId == preset.id)
-                            val isFav = preset.id in favoriteIds
-                            val isDownloaded = preset.id in downloadedIds
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        if (selectedPreset?.id == preset.id) {
-                                            showAdjustBar = !showAdjustBar
-                                        } else {
-                                            selectedPreset = preset
-                                            tweakIntensity = preset.defaultTweaks.intensity
-                                            tweakSpeed = preset.defaultTweaks.speed
-                                            tweakDurationMs = preset.defaultTweaks.durationMs
-                                            tweakColorHex = preset.defaultTweaks.tintColorHex
-                                            showAdjustBar = false
-                                            if (replaceLayerId != null) {
-                                                onReplaceEffect(replaceLayerId, preset, preset.defaultTweaks)
-                                            } else {
-                                                onApplyEffect(preset, preset.defaultTweaks)
-                                            }
-                                        }
-                                    }
-                                    .testTag("effect_quick_apply_${preset.id}")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .then(
-                                            if (isSelected) {
-                                                Modifier.border(2.dp, StudioThemeTokens.BrandGlowGradient, RoundedCornerShape(10.dp))
-                                            } else {
-                                                Modifier.border(0.8.dp, StudioThemeTokens.DividerSubtle, RoundedCornerShape(10.dp))
-                                            }
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columns = if (maxWidth >= 600.dp) 6 else 4
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (searchQuery.isEmpty() && selectedSubTab !in setOf("fav", "imported", "recent")) {
+                                item(span = { GridItemSpan(columns) }, key = "model_pose_switcher") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .testTag("effects_model_pose_bar")
+                                    ) {
+                                        Text(
+                                            text = if (isEnglish) "Model:" else "المعاينة:",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = StudioThemeTokens.CapCutSheetTextMuted
                                         )
-                                ) {
-                                    EffectAnimatedThumbnail(
-                                        preset = preset,
-                                        phase = animPhase,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    // Corner badge
-                                    when {
-                                        preset.isOfficialImported -> {
-                                            Box(
+                                        PreviewModelPose.entries.forEach { pose ->
+                                            val active = modelPose == pose
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                 modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(3.dp)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(StudioThemeTokens.CyanNeon.copy(alpha = 0.9f))
-                                                    .padding(horizontal = 3.dp, vertical = 1.dp)
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(
+                                                        if (active) StudioThemeTokens.CapCutSheetAccent.copy(alpha = 0.18f)
+                                                        else StudioThemeTokens.CapCutSheetSurface
+                                                    )
+                                                    .border(
+                                                        width = if (active) 1.dp else 0.7.dp,
+                                                        color = if (active) StudioThemeTokens.CapCutSheetAccent
+                                                        else StudioThemeTokens.CapCutSheetDivider,
+                                                        shape = RoundedCornerShape(16.dp)
+                                                    )
+                                                    .clickable { modelPose = pose }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    .testTag("effects_model_pose_${pose.key}")
                                             ) {
-                                                Text(if (isEnglish) "OFF" else "رسمي", fontSize = 7.sp, fontWeight = FontWeight.ExtraBold, color = ShamObsidian)
-                                            }
-                                        }
-                                        preset.isCustom -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(3.dp)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(StudioThemeTokens.AccentSecondary.copy(alpha = 0.9f))
-                                                    .padding(horizontal = 3.dp, vertical = 1.dp)
-                                            ) {
-                                                Text("AI", fontSize = 7.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                                            }
-                                        }
-                                    }
-                                    if (isFav) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Favorite,
-                                            contentDescription = null,
-                                            tint = Color(0xFFEC4899),
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(3.dp)
-                                                .size(12.dp)
-                                        )
-                                    } else if (!isDownloaded) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(4.dp)
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.White.copy(alpha = 0.65f))
-                                        )
-                                    }
-                                    if (isSelected) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.45f))
-                                        ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Icon(Icons.Outlined.Tune, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                                Text(if (isEnglish) "Adjust" else "ضبط", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                if (pose == PreviewModelPose.FRONT || pose == PreviewModelPose.AUTO) {
+                                                    PreviewModelAvatar(
+                                                        useFront = true,
+                                                        contentDescription = null,
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clip(CircleShape)
+                                                    )
+                                                }
+                                                if (pose == PreviewModelPose.BACK || pose == PreviewModelPose.AUTO) {
+                                                    PreviewModelAvatar(
+                                                        useFront = false,
+                                                        contentDescription = null,
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clip(CircleShape)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = pose.label(isEnglish),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (active) Color.White else StudioThemeTokens.CapCutSheetTextMuted,
+                                                    maxLines = 1
+                                                )
                                             }
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = preset.titleAr,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) StudioThemeTokens.AccentPrimaryBright else ShamSilverBright,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
                             }
-                        }
-                        if (filteredPresets.size > visibleLimit) {
-                            item(span = { GridItemSpan(4) }) {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
-                                    OutlinedButton(onClick = { visibleLimit += 48 }) {
-                                        Text(
-                                            text = if (isEnglish) "Show More (${filteredPresets.size - visibleLimit})" else "عرض المزيد (${filteredPresets.size - visibleLimit})",
-                                            fontSize = 11.sp
+                            items(displayed, key = { it.id }) { preset ->
+                                val isSelected = selectedPreset?.id == preset.id ||
+                                    (selectedPreset == null && activeEffectLayer?.presetId == preset.id)
+                                val isFav = preset.id in favoriteIds
+                                val isDownloaded = preset.id in downloadedIds
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            if (selectedPreset?.id == preset.id) {
+                                                showAdjustBar = !showAdjustBar
+                                            } else {
+                                                selectedPreset = preset
+                                                tweakIntensity = preset.defaultTweaks.intensity
+                                                tweakSpeed = preset.defaultTweaks.speed
+                                                tweakDurationMs = preset.defaultTweaks.durationMs
+                                                tweakColorHex = preset.defaultTweaks.tintColorHex
+                                                tweakDirectionDeg = preset.defaultTweaks.directionDeg
+                                                tweakReversed = preset.defaultTweaks.reversed
+                                                showAdjustBar = false
+                                                if (replaceLayerId != null) {
+                                                    onReplaceEffect(replaceLayerId, preset, preset.defaultTweaks)
+                                                } else {
+                                                    onApplyEffect(preset, preset.defaultTweaks)
+                                                }
+                                            }
+                                        }
+                                        .testTag("effect_quick_apply_${preset.id}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier.border(2.dp, StudioThemeTokens.CapCutSheetAccent, RoundedCornerShape(8.dp))
+                                                } else {
+                                                    Modifier.border(0.6.dp, StudioThemeTokens.CapCutSheetDivider, RoundedCornerShape(8.dp))
+                                                }
+                                            )
+                                    ) {
+                                        EffectAnimatedThumbnail(
+                                            preset = preset,
+                                            phase = animPhase,
+                                            modelPose = modelPose,
+                                            modifier = Modifier.fillMaxSize()
                                         )
+                                        // Corner badge
+                                        when {
+                                            preset.isOfficialImported -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(3.dp)
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(StudioThemeTokens.CapCutSheetAccent.copy(alpha = 0.92f))
+                                                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(if (isEnglish) "OFF" else "مرخّص", fontSize = 7.sp, fontWeight = FontWeight.ExtraBold, color = ShamObsidian)
+                                                }
+                                            }
+                                            preset.isCustom -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(3.dp)
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(StudioThemeTokens.AccentSecondary.copy(alpha = 0.92f))
+                                                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text("AI", fontSize = 7.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                        if (isFav) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Favorite,
+                                                contentDescription = null,
+                                                tint = StudioThemeTokens.CapCutSheetRose,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(3.dp)
+                                                    .size(12.dp)
+                                            )
+                                        } else if (!isDownloaded) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(3.dp)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.55f))
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ArrowDownward,
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.9f),
+                                                    modifier = Modifier.size(9.dp)
+                                                )
+                                            }
+                                        }
+                                        if (preset.directionMode.showsControls || preset.defaultTweaks.reversed || preset.oppositePresetId.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(3.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color.Black.copy(alpha = 0.62f))
+                                                    .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (preset.defaultTweaks.reversed) "↺" else "⇄",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                        if (preset.pairedSfxStyle != null || preset.sfxWaveStyle != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(3.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color.Black.copy(alpha = 0.62f))
+                                                    .padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "♪",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = StudioThemeTokens.CapCutSheetAccent
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.48f))
+                                            ) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Icon(Icons.Outlined.Tune, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                                    Text(if (isEnglish) "Adjust" else "ضبط", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = preset.displayTitle(isEnglish),
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) Color.White else Color(0xFFD4D6DE),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    val tileSub = preset.displaySubtitle(isEnglish)
+                                    if (tileSub.isNotBlank()) {
+                                        Text(
+                                            text = tileSub,
+                                            fontSize = 8.sp,
+                                            lineHeight = 10.sp,
+                                            color = StudioThemeTokens.CapCutSheetTextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                            if (filteredPresets.size > visibleLimit) {
+                                item(span = { GridItemSpan(columns) }) {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                                        OutlinedButton(onClick = { visibleLimit += 24 }) {
+                                            Text(
+                                                text = if (isEnglish) "Show More (${filteredPresets.size - visibleLimit})" else "عرض المزيد (${filteredPresets.size - visibleLimit})",
+                                                fontSize = 11.sp,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
                             }

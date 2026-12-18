@@ -32,11 +32,13 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FontDownload
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -69,9 +71,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ai.ShamModelTier
+import com.example.sync.OfflineSyncManager
 import com.example.ui.components.AccountStatusCard
 import com.example.ui.components.ShamGlassCard
 import com.example.ui.components.ShamUnifiedIcon
+import com.example.ui.components.SyncStatusBanner
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
 import com.example.ui.theme.ShamError
@@ -165,6 +169,9 @@ fun SettingsAndSupportScreen(
     onOpenReportsCenter: () -> Unit = {},
     onOpenAccountInfo: () -> Unit = {},
     onOpenAuthPortal: () -> Unit = {},
+    onOpenSmartStorage: () -> Unit = {},
+    onOpenWebsiteLink: () -> Unit = {},
+    syncManager: OfflineSyncManager? = null,
     onAuthChanged: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -220,6 +227,8 @@ fun SettingsAndSupportScreen(
             Text("الإعدادات والدعم والخصوصية", style = MaterialTheme.typography.titleLarge, color = ShamSilverBright)
         }
 
+        SyncStatusBanner(syncManager = syncManager, showWhenSynced = true)
+
         AccountStatusCard(
             userEmail = currentUser?.email,
             displayName = currentUser?.displayName,
@@ -235,6 +244,44 @@ fun SettingsAndSupportScreen(
         }
         guestLockPrompt?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = ShamWarning)
+        }
+
+        ShamGlassCard(
+            onClick = onOpenWebsiteLink,
+            modifier = Modifier.testTag("settings_open_website_link")
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                ShamUnifiedIcon(icon = Icons.Outlined.Link, contentDescription = null, boxSize = 34.dp, tint = ShamEmerald)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("ربط موقع Sham AI", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
+                    Text(
+                        "إنشاء رمز ربط مؤقت، توحيد الحساب، ومزامنة المحادثات والذاكرة",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShamSilverMuted
+                    )
+                }
+                Text("ربط", color = ShamEmerald, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
+        ShamGlassCard(
+            onClick = onOpenSmartStorage,
+            modifier = Modifier.testTag("settings_open_smart_storage")
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                ShamUnifiedIcon(icon = Icons.Outlined.Storage, contentDescription = null, boxSize = 34.dp, tint = ShamEmerald)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Sham AI Smart Storage — التخزين الذكي", style = MaterialTheme.typography.titleMedium, color = ShamSilverBright)
+                    Text(
+                        "إدارة الحزم، الضغط دون فقدان جودة، إزالة التكرار، وسقف 800 م.ب",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShamSilverMuted
+                    )
+                }
+                Text("إدارة", color = ShamEmerald, style = MaterialTheme.typography.labelLarge)
+            }
         }
 
         ShamGlassCard(
@@ -440,7 +487,7 @@ fun SettingsAndSupportScreen(
                     color = ShamEmerald
                 )
                 Text(
-                    "• يتطلب اتصالاً بالإنترنت: نماذج Gemini السحابية، البحث الحي، توليد الصور والمونتاج الذكي السحابي، وخرائط Google والمراسلة الفورية.",
+                    "• يتطلب اتصالاً بالإنترنت: نماذج Gemini السحابية، البحث الحي، توليد الصور والمونتاج الذكي السحابي، وخرائط OpenStreetMap الحية (تعمل محلياً بعد تنزيل المنطقة) والمراسلة والشبكة الاجتماعية.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ShamSilverMuted
                 )

@@ -125,6 +125,12 @@ fun ShamOsmMapCanvas(
         }
     }
 
+    LaunchedEffect(allowNetworkTiles) {
+        if (allowNetworkTiles) {
+            tileVersion = (tileVersion + 1) and 0x7FFFFFFF
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()

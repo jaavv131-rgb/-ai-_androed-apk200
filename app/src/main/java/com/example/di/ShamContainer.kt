@@ -55,7 +55,31 @@ class ShamContainer(context: Context) {
     val videoMp4Exporter: com.example.video.VideoMp4Exporter by lazy {
         com.example.video.VideoMp4Exporter(appContext, videoTimelineRenderer, effectsLibraryRepository)
     }
+    val videoExportManager: com.example.video.VideoExportManager by lazy {
+        com.example.video.VideoExportManager()
+    }
+    val websiteLinkRepository: com.example.data.remote.WebsiteLinkRepository by lazy {
+        com.example.data.remote.WebsiteLinkRepository(appContext)
+    }
     val aiMontagePlanner: com.example.video.AiMontagePlanner by lazy {
         com.example.video.AiMontagePlanner(appContext, videoStudioRepository, effectsLibraryRepository, aiRepository)
+    }
+    val smartStorageEngine: com.example.storage.SmartStorageEngine by lazy {
+        com.example.storage.SmartStorageEngine(appContext)
+    }
+    val offlineSyncManager: com.example.sync.OfflineSyncManager by lazy {
+        com.example.sync.OfflineSyncManager(appContext)
+    }
+    val socialNetworkRepository: com.example.data.remote.SocialNetworkRepository by lazy {
+        com.example.data.remote.SocialNetworkRepository(appContext, offlineSyncManager)
+    }
+    val ownerGovernanceRepository: com.example.data.remote.OwnerGovernanceRepository by lazy {
+        com.example.data.remote.OwnerGovernanceRepository(appContext)
+    }
+    val loginApprovalRepository: com.example.data.remote.LoginApprovalRepository by lazy {
+        com.example.data.remote.LoginApprovalRepository(appContext, ownerGovernanceRepository)
+    }
+    val verificationAiChecker: com.example.ai.VerificationAiChecker by lazy {
+        com.example.ai.VerificationAiChecker()
     }
 }

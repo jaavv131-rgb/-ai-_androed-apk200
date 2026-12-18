@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.graphics.Bitmap
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.ShamImageAspectRatio
@@ -12,6 +13,7 @@ import com.example.utils.DocumentProcessor
 import com.example.video.AiMontageMediaInput
 import com.example.video.AiMontageResult
 import com.example.video.AppliedEffectLayer
+import com.example.video.AudioDspAndMixer
 import com.example.video.AudioTrackClip
 import com.example.video.BackgroundCutoutSettings
 import com.example.video.BeautySettings
@@ -29,19 +31,26 @@ import com.example.video.ExportConfig
 import com.example.video.ExportDeviceCapabilities
 import com.example.video.ExportQualityPreset
 import com.example.video.KeyframeEasing
+import com.example.video.KeyframeInterpolator
 import com.example.video.MontageChatMessage
 import com.example.video.MontageStylePreset
+import com.example.video.MotionTrackData
+import com.example.video.MotionTrackEngine
 import com.example.video.OfficialEffectPack
 import com.example.video.SfxWaveStyle
+import com.example.video.SlowMoInterpolationMode
 import com.example.video.SpeedCurveEvaluator
 import com.example.video.SpeedCurvePoint
 import com.example.video.SpeedCurvePreset
 import com.example.video.StickerOverlayItem
 import com.example.video.StudioAiTaskState
 import com.example.video.StudioLanguage
+import com.example.video.StudioTtsHelper
+import com.example.video.StudioTtsVoicePreset
 import com.example.video.SuggestedEffectItem
 import com.example.video.TextAnimationStyle
 import com.example.video.TextOverlayItem
+import com.example.video.TextStyleTemplate
 import com.example.video.VideoAspectRatio
 import com.example.video.VideoClipSourceType
 import com.example.video.VideoExportState
@@ -138,6 +147,9 @@ class VideoEditorViewModel(
     private val _onlyOfficialEffectsMode = MutableStateFlow(false)
     val onlyOfficialEffectsMode: StateFlow<Boolean> = _onlyOfficialEffectsMode.asStateFlow()
 
+    private val _sfxPreviewEnabled = MutableStateFlow(true)
+    val sfxPreviewEnabled: StateFlow<Boolean> = _sfxPreviewEnabled.asStateFlow()
+
     private val _suggestedEffects = MutableStateFlow<List<SuggestedEffectItem>>(emptyList())
     val suggestedEffects: StateFlow<List<SuggestedEffectItem>> = _suggestedEffects.asStateFlow()
 
@@ -174,15 +186,26 @@ class VideoEditorViewModel(
     private val _isAiBusy = MutableStateFlow(false)
     val isAiBusy: StateFlow<Boolean> = _isAiBusy.asStateFlow()
 
-    private val _exportState = MutableStateFlow<VideoExportState>(VideoExportState.Idle)
-    val exportState: StateFlow<VideoExportState> = _exportState.asStateFlow()
+    private val _ttsState = MutableStateFlow<StudioAiTaskState>(StudioAiTaskState.Idle)
+    val ttsState: StateFlow<StudioAiTaskState> = _ttsState.asStateFlow()
+
+    private val _copiedKeyframe = MutableStateFlow<VideoKeyframe?>(null)
+    val copiedKeyframe: StateFlow<VideoKeyframe?> = _copiedKeyframe.asStateFlow()
+
+    private val _isTrackingMotion = MutableStateFlow(false)
+    val isTrackingMotion: StateFlow<Boolean> = _isTrackingMotion.asStateFlow()
+
+    private val _motionTrackOverlay = MutableStateFlow<MotionTrackData?>(null)
+    val motionTrackOverlay: StateFlow<MotionTrackData?> = _motionTrackOverlay.asStateFlow()
+
+    val exportState: StateFlow<VideoExportState> = container.videoExportManager.state
+    val activeExportTitle: StateFlow<String> = container.videoExportManager.activeProjectTitle
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     private var playbackJob: Job? = null
     private var renderJob: Job? = null
-    private var exportJob: Job? = null
     private var audioPreviewPlayer: MediaPlayer? = null
 
     init {
@@ -190,9 +213,28 @@ class VideoEditorViewModel(
     }
 
     private suspend fun bootstrap() {
+        val watermarkEnabled = runCatching {
+            container.settingsStore.settingsFlow.first().exportWatermarkEnabled
+        }.getOrDefault(false)
+        _exportConfig.value = _exportConfig.value.copy(includeWatermark = watermarkEnabled)
         val loaded = repo.listProjects()
-        val first = loaded.firstOrNull() ?: repo.createStarterProject()
-        _projects.value = if (loaded.isEmpty()) listOf(first) else loaded
+        val legacyOnly = loaded.singleOrNull()?.takeIf { p ->
+            p.clips.size == 1 &&
+                p.clips.first().sourceType == VideoClipSourceType.COLOR_CARD &&
+                p.clips.first().title == "مشهد افتتاحي — شام AI" &&
+                p.appliedEffects.isEmpty() &&
+                p.overlayClips.isEmpty() &&
+                p.audioClips.isEmpty()
+        }
+        val first = when {
+            legacyOnly != null -> {
+                repo.deleteProject(legacyOnly.id)
+                repo.createStarterProject()
+            }
+            loaded.isNotEmpty() -> loaded.first()
+            else -> repo.createStarterProject()
+        }
+        _projects.value = if (loaded.isEmpty() || legacyOnly != null) listOf(first) else loaded
         _activeProject.value = first
         _allEffects.value = effectsRepo.getAllPresets()
         _favoriteEffectIds.value = effectsRepo.loadFavoriteIds()
@@ -202,10 +244,6 @@ class VideoEditorViewModel(
         _onlyOfficialEffectsMode.value = effectsRepo.loadOnlyOfficialMode()
         _recentEffectIds.value = effectsRepo.loadRecentIds()
         _chainTemplates.value = effectsRepo.loadChainTemplates()
-        val watermarkEnabled = runCatching {
-            container.settingsStore.settingsFlow.first().exportWatermarkEnabled
-        }.getOrDefault(true)
-        _exportConfig.value = _exportConfig.value.copy(includeWatermark = watermarkEnabled)
         _deviceCapabilities.value = withContext(Dispatchers.Default) { exporter.probeDeviceCapabilities() }
         refreshSuggestedEffects()
         renderFrameAt(0L)
@@ -235,6 +273,7 @@ class VideoEditorViewModel(
         _aiImageState.value = StudioAiTaskState.Idle
         _aiCaptionState.value = StudioAiTaskState.Idle
         _aiCutoutState.value = StudioAiTaskState.Idle
+        _ttsState.value = StudioAiTaskState.Idle
     }
 
     fun snapshotHistoryForDrag() {
@@ -597,7 +636,10 @@ class VideoEditorViewModel(
 
     fun updateClipSpeed(clipId: String, newSpeed: Float, recordHistory: Boolean = true) {
         updateClipById(clipId, recordHistory) {
-            it.copy(speed = newSpeed.coerceIn(0.25f, 4.0f), speedCurvePreset = SpeedCurvePreset.NONE)
+            it.copy(
+                speed = newSpeed.coerceIn(SpeedCurveEvaluator.MIN_SPEED, SpeedCurveEvaluator.MAX_SPEED),
+                speedCurvePreset = SpeedCurvePreset.NONE
+            )
         }
     }
 
@@ -607,9 +649,17 @@ class VideoEditorViewModel(
         points: List<SpeedCurvePoint> = preset.defaultPoints,
         recordHistory: Boolean = true
     ) {
-        updateClipById(clipId, recordHistory) {
-            it.copy(speedCurvePreset = preset, speedCurvePoints = if (preset == SpeedCurvePreset.NONE) emptyList() else points)
+        val clamped = points.map {
+            it.copy(speed = it.speed.coerceIn(SpeedCurveEvaluator.MIN_CURVE_SPEED, SpeedCurveEvaluator.MAX_CURVE_SPEED))
         }
+        updateClipById(clipId, recordHistory) {
+            it.copy(speedCurvePreset = preset, speedCurvePoints = if (preset == SpeedCurvePreset.NONE) emptyList() else clamped)
+        }
+    }
+
+    fun updateClipSlowMoMode(clipId: String, mode: SlowMoInterpolationMode) {
+        updateClipById(clipId) { it.copy(slowMoMode = mode) }
+        _statusBanner.value = "تم ضبط تنعيم الحركة البطيئة: ${mode.arabicLabel}."
     }
 
     fun updateClipTrim(clipId: String, trimStartMs: Long, trimEndMs: Long, recordHistory: Boolean = true) {
@@ -720,7 +770,7 @@ class VideoEditorViewModel(
         }
     }
 
-    // --- Keyframes ---
+    // --- Keyframes (Clip / PIP / Text / Sticker) ---
     fun addOrUpdateKeyframeAtPlayhead(
         clipId: String,
         scale: Float,
@@ -728,19 +778,27 @@ class VideoEditorViewModel(
         opacity: Float,
         offsetX: Float = 0f,
         offsetY: Float = 0f,
-        easing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT
+        easing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT,
+        bezierX1: Float = 0.42f,
+        bezierY1: Float = 0f,
+        bezierX2: Float = 0.58f,
+        bezierY2: Float = 1f
     ) {
         val proj = _activeProject.value
         val clip = findClipById(clipId) ?: return
         val localMs = computeLocalMsForClip(proj, clip)
         val kf = VideoKeyframe(
             timeOffsetMs = localMs,
-            offsetX = offsetX.coerceIn(-0.5f, 0.5f),
-            offsetY = offsetY.coerceIn(-0.5f, 0.5f),
+            offsetX = offsetX.coerceIn(-0.6f, 0.6f),
+            offsetY = offsetY.coerceIn(-0.6f, 0.6f),
             scale = scale.coerceIn(0.3f, 3.0f),
             rotationDeg = rotationDeg.coerceIn(-180f, 180f),
             opacity = opacity.coerceIn(0.05f, 1f),
-            easing = easing
+            easing = easing,
+            bezierX1 = bezierX1.coerceIn(0f, 1f),
+            bezierY1 = bezierY1.coerceIn(-0.5f, 1.5f),
+            bezierX2 = bezierX2.coerceIn(0f, 1f),
+            bezierY2 = bezierY2.coerceIn(-0.5f, 1.5f)
         )
         updateClipById(clipId) { c ->
             val filtered = c.keyframes.filterNot { abs(it.timeOffsetMs - localMs) < 120L }
@@ -758,20 +816,189 @@ class VideoEditorViewModel(
     }
 
     fun addTextKeyframeAtPlayhead(textId: String, offsetX: Float = 0f, offsetY: Float = 0f, scale: Float = 1f, rotationDeg: Float = 0f, opacity: Float = 1f) {
-        val item = _activeProject.value.textOverlays.firstOrNull { it.id == textId } ?: return
-        val localMs = (_playheadMs.value - item.startMs).coerceIn(0L, (item.endMs - item.startMs).coerceAtLeast(100L))
-        val kf = VideoKeyframe(timeOffsetMs = localMs, offsetX = offsetX, offsetY = offsetY, scale = scale, rotationDeg = rotationDeg, opacity = opacity)
-        updateTextOverlay(textId) { t ->
-            t.copy(keyframes = (t.keyframes.filterNot { abs(it.timeOffsetMs - localMs) < 120L } + kf).sortedBy { it.timeOffsetMs })
-        }
+        upsertKeyframeForTarget(TimelineSelection.Text(textId), scale, rotationDeg, opacity, offsetX, offsetY, KeyframeEasing.EASE_IN_OUT)
     }
 
     fun addStickerKeyframeAtPlayhead(stickerId: String, offsetX: Float = 0f, offsetY: Float = 0f, scale: Float = 1f, rotationDeg: Float = 0f, opacity: Float = 1f) {
-        val item = _activeProject.value.stickerOverlays.firstOrNull { it.id == stickerId } ?: return
-        val localMs = (_playheadMs.value - item.startMs).coerceIn(0L, (item.endMs - item.startMs).coerceAtLeast(100L))
-        val kf = VideoKeyframe(timeOffsetMs = localMs, offsetX = offsetX, offsetY = offsetY, scale = scale, rotationDeg = rotationDeg, opacity = opacity)
-        updateStickerOverlay(stickerId) { s ->
-            s.copy(keyframes = (s.keyframes.filterNot { abs(it.timeOffsetMs - localMs) < 120L } + kf).sortedBy { it.timeOffsetMs })
+        upsertKeyframeForTarget(TimelineSelection.Sticker(stickerId), scale, rotationDeg, opacity, offsetX, offsetY, KeyframeEasing.EASE_IN_OUT)
+    }
+
+    fun copyKeyframe(kf: VideoKeyframe) {
+        _copiedKeyframe.value = kf
+        _statusBanner.value = "تم نسخ الإطار المفتاحي."
+    }
+
+    fun toggleKeyframeAtPlayheadForSelection() {
+        val sel = resolveKeyframeTarget(_selection.value) ?: return
+        val (kfs, startMs, durMs) = readKeyframesForTarget(sel) ?: return
+        val localMs = (_playheadMs.value - startMs).coerceIn(0L, durMs)
+        val existing = kfs.firstOrNull { abs(it.timeOffsetMs - localMs) < 120L }
+        if (existing != null) {
+            deleteKeyframeForTarget(sel, existing.id)
+            _statusBanner.value = "تم حذف الإطار المفتاحي عند المؤشر."
+        } else {
+            val ev = KeyframeInterpolator.evaluate(kfs, localMs)
+            upsertKeyframeForTarget(sel, ev.scale, ev.rotationDeg, ev.opacity, ev.offsetX, ev.offsetY, KeyframeEasing.EASE_IN_OUT)
+        }
+    }
+
+    fun upsertKeyframeForTarget(
+        selection: TimelineSelection,
+        scale: Float,
+        rot: Float,
+        opacity: Float,
+        offX: Float,
+        offY: Float,
+        easing: KeyframeEasing,
+        bx1: Float = 0.42f,
+        by1: Float = 0f,
+        bx2: Float = 0.58f,
+        by2: Float = 1f
+    ) {
+        val target = resolveKeyframeTarget(selection) ?: return
+        val (_, startMs, durMs) = readKeyframesForTarget(target) ?: return
+        val localMs = (_playheadMs.value - startMs).coerceIn(0L, durMs)
+        val kf = VideoKeyframe(
+            timeOffsetMs = localMs,
+            offsetX = offX.coerceIn(-0.6f, 0.6f),
+            offsetY = offY.coerceIn(-0.6f, 0.6f),
+            scale = scale.coerceIn(0.3f, 3.0f),
+            rotationDeg = rot.coerceIn(-180f, 180f),
+            opacity = opacity.coerceIn(0.05f, 1f),
+            easing = easing,
+            bezierX1 = bx1.coerceIn(0f, 1f),
+            bezierY1 = by1.coerceIn(-0.5f, 1.5f),
+            bezierX2 = bx2.coerceIn(0f, 1f),
+            bezierY2 = by2.coerceIn(-0.5f, 1.5f)
+        )
+        mutateKeyframesForTarget(target) { list ->
+            (list.filterNot { abs(it.timeOffsetMs - localMs) < 100L } + kf).sortedBy { it.timeOffsetMs }
+        }
+        _statusBanner.value = "تم حفظ Keyframe عند ${String.format("%.2f", localMs / 1000f)}ث."
+    }
+
+    fun deleteKeyframeForTarget(selection: TimelineSelection, kfId: String) {
+        val target = resolveKeyframeTarget(selection) ?: return
+        mutateKeyframesForTarget(target) { list -> list.filterNot { it.id == kfId } }
+    }
+
+    fun clearKeyframesForTarget(selection: TimelineSelection) {
+        val target = resolveKeyframeTarget(selection) ?: return
+        mutateKeyframesForTarget(target) { emptyList() }
+    }
+
+    fun moveKeyframeForTarget(selection: TimelineSelection, kfId: String, newOffsetMs: Long) {
+        val target = resolveKeyframeTarget(selection) ?: return
+        val (_, _, durMs) = readKeyframesForTarget(target) ?: return
+        val clamped = newOffsetMs.coerceIn(0L, durMs)
+        mutateKeyframesForTarget(target) { list ->
+            list.map { if (it.id == kfId) it.copy(timeOffsetMs = clamped) else it }.sortedBy { it.timeOffsetMs }
+        }
+    }
+
+    fun pasteKeyframeForTarget(selection: TimelineSelection) {
+        val src = _copiedKeyframe.value ?: return
+        val target = resolveKeyframeTarget(selection) ?: return
+        val (_, startMs, durMs) = readKeyframesForTarget(target) ?: return
+        val localMs = (_playheadMs.value - startMs).coerceIn(0L, durMs)
+        val pasted = KeyframeInterpolator.copyAtOffset(src, localMs)
+        mutateKeyframesForTarget(target) { list ->
+            (list.filterNot { abs(it.timeOffsetMs - localMs) < 100L } + pasted).sortedBy { it.timeOffsetMs }
+        }
+        _statusBanner.value = "تم لصق الإطار المفتاحي."
+    }
+
+    fun scaleKeyframesForTarget(selection: TimelineSelection, factor: Float) {
+        val target = resolveKeyframeTarget(selection) ?: return
+        val (_, _, durMs) = readKeyframesForTarget(target) ?: return
+        mutateKeyframesForTarget(target) { list -> KeyframeInterpolator.scaleTiming(list, factor, durMs) }
+    }
+
+    fun applyKeyframeMotionPresetForTarget(selection: TimelineSelection, style: String) {
+        val target = resolveKeyframeTarget(selection) ?: return
+        val (_, _, durMs) = readKeyframesForTarget(target) ?: return
+        val kfs = montagePlanner.buildMotionKeyframes(style, durMs)
+        mutateKeyframesForTarget(target) { kfs }
+        _statusBanner.value = "تم تطبيق حركة تلقائية ($style)."
+    }
+
+    private fun resolveKeyframeTarget(selection: TimelineSelection): TimelineSelection? = when (selection) {
+        is TimelineSelection.Clip, is TimelineSelection.Text, is TimelineSelection.Sticker -> selection
+        else -> {
+            val proj = _activeProject.value
+            val clip = proj.clipTimeRanges().firstOrNull { _playheadMs.value in it.second }?.first ?: proj.clips.firstOrNull()
+            clip?.let { TimelineSelection.Clip(it.id, it.isOverlayPip) }
+        }
+    }
+
+    private fun readKeyframesForTarget(selection: TimelineSelection): Triple<List<VideoKeyframe>, Long, Long>? {
+        val proj = _activeProject.value
+        return when (selection) {
+            is TimelineSelection.Clip -> {
+                val c = findClipById(selection.clipId) ?: return null
+                val start = proj.clipTimeRanges().firstOrNull { it.first.id == c.id }?.second?.first ?: c.timelineStartMs
+                Triple(c.keyframes, start, c.effectiveDurationMs.coerceAtLeast(100L))
+            }
+            is TimelineSelection.Text -> {
+                val t = proj.textOverlays.firstOrNull { it.id == selection.textId } ?: return null
+                Triple(t.keyframes, t.startMs, (t.endMs - t.startMs).coerceAtLeast(100L))
+            }
+            is TimelineSelection.Sticker -> {
+                val s = proj.stickerOverlays.firstOrNull { it.id == selection.stickerId } ?: return null
+                Triple(s.keyframes, s.startMs, (s.endMs - s.startMs).coerceAtLeast(100L))
+            }
+            else -> null
+        }
+    }
+
+    private fun mutateKeyframesForTarget(selection: TimelineSelection, transform: (List<VideoKeyframe>) -> List<VideoKeyframe>) {
+        when (selection) {
+            is TimelineSelection.Clip -> updateClipById(selection.clipId) { it.copy(keyframes = transform(it.keyframes)) }
+            is TimelineSelection.Text -> updateTextOverlay(selection.textId) { it.copy(keyframes = transform(it.keyframes)) }
+            is TimelineSelection.Sticker -> updateStickerOverlay(selection.stickerId) { it.copy(keyframes = transform(it.keyframes)) }
+            else -> Unit
+        }
+    }
+
+    // --- Motion Tracking ---
+    fun runMotionTracking(clipId: String, targetX: Float, targetY: Float, boxSize: Float) {
+        val clip = findClipById(clipId) ?: return
+        if (_isTrackingMotion.value) return
+        viewModelScope.launch {
+            _isTrackingMotion.value = true
+            val data = withContext(Dispatchers.IO) {
+                MotionTrackEngine.trackVideoClip(appContext, clip, targetX, targetY, boxSize)
+            }
+            _motionTrackOverlay.value = data
+            updateClipById(clipId) { it.copy(motionTrack = data) }
+            _isTrackingMotion.value = false
+            _statusBanner.value = "اكتمل تتبع الحركة (${data.samples.size} نقطة)."
+        }
+    }
+
+    fun bindMotionTrackToOverlay(clipId: String, kind: String, overlayId: String) {
+        val clip = findClipById(clipId) ?: return
+        val track = clip.motionTrack ?: return
+        val proj = _activeProject.value
+        when (kind) {
+            "text" -> {
+                val t = proj.textOverlays.firstOrNull { it.id == overlayId } ?: return
+                val kfs = MotionTrackEngine.toOverlayKeyframes(track, t.xNorm, t.yNorm, 1f, t.rotationDeg, t.opacity)
+                updateTextOverlay(t.id) { it.copy(keyframes = kfs) }
+                _statusBanner.value = "تم ربط مسار التتبع بالنص «${t.text.take(16)}»."
+            }
+            "sticker" -> {
+                val s = proj.stickerOverlays.firstOrNull { it.id == overlayId } ?: return
+                val kfs = MotionTrackEngine.toOverlayKeyframes(track, s.xNorm, s.yNorm, s.scale, s.rotationDeg, s.opacity)
+                updateStickerOverlay(s.id) { it.copy(keyframes = kfs) }
+                _statusBanner.value = "تم ربط مسار التتبع بالملصق ${s.emojiOrSymbol}."
+            }
+            "pip" -> {
+                val pip = proj.overlayClips.firstOrNull { it.id == overlayId } ?: return
+                val kfs = MotionTrackEngine.toOverlayKeyframes(track, pip.pipX, pip.pipY, 1f, pip.transform.rotationDeg, pip.opacity)
+                updateClipById(pip.id) { it.copy(keyframes = kfs) }
+                _statusBanner.value = "تم ربط مسار التتبع بطبقة PIP."
+            }
         }
     }
 
@@ -832,6 +1059,53 @@ class VideoEditorViewModel(
         _selection.value = TimelineSelection.Text(item.id)
     }
 
+    fun applyTextTemplate(template: TextStyleTemplate, updateSelectedIfAny: Boolean = true) {
+        val selectedId = (_selection.value as? TimelineSelection.Text)?.textId
+        if (updateSelectedIfAny && selectedId != null) {
+            updateTextOverlay(selectedId) { cur ->
+                cur.copy(
+                    text = cur.text.ifBlank { if (_studioLanguage.value == StudioLanguage.EN) template.sampleTextEn else template.sampleTextAr },
+                    fontKey = template.fontKey,
+                    animation = template.animation,
+                    textColorHex = template.textColorHex,
+                    bgColorHex = template.bgColorHex,
+                    strokeColorHex = template.strokeColorHex,
+                    strokeWidth = template.strokeWidth,
+                    shadowColorHex = template.shadowColorHex,
+                    shadowRadius = template.shadowRadius,
+                    animSpeed = template.animSpeed,
+                    fontSizeSp = template.fontSizeSp,
+                    letterSpacing = template.letterSpacing,
+                    isBold = template.isBold
+                )
+            }
+            _statusBanner.value = "تم تطبيق قالب «${template.nameAr}»."
+        } else {
+            val start = _playheadMs.value
+            val dur = template.durationMs.coerceIn(800L, 12_000L)
+            val item = TextOverlayItem(
+                text = if (_studioLanguage.value == StudioLanguage.EN) template.sampleTextEn else template.sampleTextAr,
+                startMs = start,
+                endMs = start + dur,
+                fontKey = template.fontKey,
+                animation = template.animation,
+                textColorHex = template.textColorHex,
+                bgColorHex = template.bgColorHex,
+                strokeColorHex = template.strokeColorHex,
+                strokeWidth = template.strokeWidth,
+                shadowColorHex = template.shadowColorHex,
+                shadowRadius = template.shadowRadius,
+                animSpeed = template.animSpeed,
+                fontSizeSp = template.fontSizeSp,
+                letterSpacing = template.letterSpacing,
+                isBold = template.isBold
+            )
+            updateProject { it.copy(textOverlays = it.textOverlays + item) }
+            _selection.value = TimelineSelection.Text(item.id)
+            _statusBanner.value = "تمت إضافة قالب «${template.nameAr}» القابل للتعديل."
+        }
+    }
+
     fun updateTextOverlay(textId: String, recordHistory: Boolean = true, transform: (TextOverlayItem) -> TextOverlayItem) {
         updateProject(recordHistory) { p ->
             p.copy(textOverlays = p.textOverlays.map { if (it.id == textId) transform(it) else it })
@@ -883,6 +1157,7 @@ class VideoEditorViewModel(
     }
 
     fun previewAudioClip(audio: AudioTrackClip) {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
         viewModelScope.launch {
             runCatching {
                 audioPreviewPlayer?.release()
@@ -908,6 +1183,74 @@ class VideoEditorViewModel(
     }
 
     // --- Effects Library Actions ---
+    fun toggleSfxPreview() {
+        _sfxPreviewEnabled.value = !_sfxPreviewEnabled.value
+    }
+
+    private fun previewPairedSfx(preset: EffectPreset) {
+        if (!_sfxPreviewEnabled.value) return
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
+        if (preset.pairedSfxStyle == null && preset.sfxWaveStyle == null) return
+        viewModelScope.launch {
+            runCatching {
+                val file = effectsRepo.getOrCreatePairedSfxFile(preset) ?: return@launch
+                audioPreviewPlayer?.release()
+                audioPreviewPlayer = null
+                val mp = MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setVolume(0.72f, 0.72f)
+                    setOnCompletionListener { it.release(); if (audioPreviewPlayer === it) audioPreviewPlayer = null }
+                    prepare()
+                    start()
+                }
+                audioPreviewPlayer = mp
+            }
+        }
+    }
+
+    fun attachPairedSfx(preset: EffectPreset) {
+        val start = _playheadMs.value
+        val style = preset.pairedSfxStyle ?: preset.sfxWaveStyle ?: return
+        viewModelScope.launch {
+            val file = runCatching { effectsRepo.getOrCreatePairedSfxFile(preset) }.getOrNull()
+            val clip = AudioTrackClip(
+                title = "صوت: ${preset.titleAr}",
+                sourcePathOrUri = file?.absolutePath.orEmpty(),
+                sfxWaveStyle = style,
+                startMs = start,
+                durationMs = 900L,
+                pitchFactor = preset.pairedSfxPitch.coerceIn(0.6f, 1.8f)
+            )
+            updateProject { it.copy(audioClips = it.audioClips + clip) }
+            _selection.value = TimelineSelection.Audio(clip.id)
+            _statusBanner.value = "تمت إضافة الصوت المرافق لـ «${preset.titleAr}»."
+            if (_sfxPreviewEnabled.value) previewAudioClip(clip)
+        }
+    }
+
+    private fun mapTextRendererToAnimation(rendererKey: String): TextAnimationStyle = when (rendererKey) {
+        "text_rtl_slide" -> TextAnimationStyle.SLIDE_RTL
+        "text_typewriter" -> TextAnimationStyle.TYPEWRITER
+        "text_bounce_pop" -> TextAnimationStyle.BOUNCE_POP
+        "text_fade_up" -> TextAnimationStyle.FADE_UP
+        "text_neon_glow" -> TextAnimationStyle.NEON_GLOW
+        "text_word_pop" -> TextAnimationStyle.WORD_BY_WORD
+        "text_letter_fly" -> TextAnimationStyle.LETTER_FLY
+        "text_3d_extrude" -> TextAnimationStyle.THREE_D_EXTRUDE
+        "text_wave_float" -> TextAnimationStyle.WAVE_FLOAT
+        "text_glitch" -> TextAnimationStyle.GLITCH_TEXT
+        "text_cinematic_title" -> TextAnimationStyle.CINEMATIC_TITLE
+        "text_fire" -> TextAnimationStyle.FIRE_TEXT
+        "text_ice" -> TextAnimationStyle.ICE_TEXT
+        "text_explode" -> TextAnimationStyle.EXPLODE_SCATTER
+        "ar_gold_leaf" -> TextAnimationStyle.GOLD_METALLIC
+        "ar_diwani_ribbon", "ar_naskh_underline" -> TextAnimationStyle.HANDWRITING
+        "ar_thuluth_arch", "ar_manuscript_border" -> TextAnimationStyle.CINEMATIC_TRACKING
+        "ar_kufic_grid", "ar_damascus_star" -> TextAnimationStyle.GLOW_SHADOW
+        "ar_crescent_glow" -> TextAnimationStyle.FADE_IN_OUT
+        else -> TextAnimationStyle.FADE_UP
+    }
+
     fun toggleEffectFavorite(presetId: String) {
         viewModelScope.launch { _favoriteEffectIds.value = effectsRepo.toggleFavorite(presetId) }
     }
@@ -1019,6 +1362,20 @@ class VideoEditorViewModel(
                 val isVoiceFx = preset.category == EffectCategory.AUDIO_VOICE_FX
                 viewModelScope.launch {
                     val file = runCatching { effectsRepo.getOrCreateAudioSfxFile(preset) }.getOrNull()
+                    val mappedFilter = when (preset.rendererKey) {
+                        "voice_studio" -> "studio"
+                        "voice_podcast" -> "podcast"
+                        "voice_radio" -> "radio"
+                        "voice_deep" -> "deep"
+                        "voice_high" -> "high"
+                        "voice_echo_hall" -> "voice_fx"
+                        "voice_reverb" -> "reverb"
+                        "voice_robot" -> "robot"
+                        "voice_megaphone" -> "megaphone"
+                        "voice_warm_bass" -> "warm_bass"
+                        "voice_clarity" -> "clarity_pro"
+                        else -> if (isVoiceFx) "voice_fx" else "none"
+                    }
                     val clip = AudioTrackClip(
                         title = preset.titleAr,
                         sourcePathOrUri = file?.absolutePath.orEmpty(),
@@ -1026,21 +1383,38 @@ class VideoEditorViewModel(
                         startMs = start,
                         durationMs = dur,
                         pitchFactor = customTweaks.speed.coerceIn(0.5f, 2.0f),
-                        echoEnabled = isVoiceFx,
-                        audioFilter = if (isVoiceFx) "voice_fx" else "none"
+                        echoEnabled = isVoiceFx && mappedFilter == "voice_fx",
+                        audioFilter = mappedFilter,
+                        reversed = customTweaks.reversed
                     )
                     updateProject { it.copy(audioClips = it.audioClips + clip) }
                     _selection.value = TimelineSelection.Audio(clip.id)
                     _downloadedEffectIds.value = effectsRepo.loadDownloadedIds()
+                    if (_sfxPreviewEnabled.value) previewAudioClip(clip)
                 }
             }
             EffectCategory.TRANSITION -> {
                 val proj = _activeProject.value
                 val ranges = proj.clipTimeRanges()
-                val targetClip = ranges.firstOrNull { start in it.second }?.first ?: proj.clips.lastOrNull()
+                val activeClip = ranges.firstOrNull { start in it.second }?.first ?: proj.clips.lastOrNull()
+                val targetClip = if (proj.clips.size >= 2 && activeClip?.id == proj.clips.first().id) {
+                    proj.clips[1]
+                } else activeClip
+                val trType = VideoTransitionType.fromKey(preset.rendererKey)
                 if (targetClip != null) {
-                    updateClipTransition(targetClip.id, VideoTransitionType.fromKey(preset.rendererKey))
+                    val trDur = dur.coerceIn(200L, 1500L)
+                    updateClipTransition(targetClip.id, trType)
+                    updateClipTransitionDuration(targetClip.id, trDur, recordHistory = false)
                     _statusBanner.value = "تم تطبيق انتقال «${preset.titleAr}»."
+                    if (!_isPlaying.value) {
+                        val updated = _activeProject.value
+                        val clipStart = updated.clipTimeRanges().firstOrNull { it.first.id == targetClip.id }?.second?.first
+                        val maxMs = updated.totalDurationMs().coerceAtLeast(1L)
+                        if (clipStart != null) {
+                            renderFrameAt((clipStart + trDur / 2L).coerceIn(0L, maxMs))
+                        }
+                    }
+                    previewPairedSfx(preset)
                 }
             }
             EffectCategory.FILTER_LUT -> {
@@ -1063,6 +1437,12 @@ class VideoEditorViewModel(
                     p.copy(clips = nextClips, appliedEffects = p.appliedEffects + layer)
                 }
                 _selection.value = TimelineSelection.Effect(layer.id)
+                if (!_isPlaying.value) {
+                    val updated = _activeProject.value
+                    val maxMs = updated.totalDurationMs().coerceAtLeast(1L)
+                    renderFrameAt((start + (dur * 0.35f).toLong().coerceIn(140L, 550L)).coerceIn(0L, maxMs))
+                }
+                previewPairedSfx(preset)
             }
             else -> {
                 val layer = AppliedEffectLayer(
@@ -1075,8 +1455,25 @@ class VideoEditorViewModel(
                     tweaks = customTweaks,
                     customAssetPath = preset.customAssetPath
                 )
-                updateProject { it.copy(appliedEffects = it.appliedEffects + layer) }
+                val isTextAnim = preset.category == EffectCategory.TEXT_ANIM || preset.category == EffectCategory.ARABIC_LETTERS
+                val selectedTextId = (_selection.value as? TimelineSelection.Text)?.textId
+                updateProject { p ->
+                    val nextTexts = if (isTextAnim && p.textOverlays.isNotEmpty()) {
+                        val targetId = selectedTextId
+                            ?: p.textOverlays.firstOrNull { start in it.startMs..it.endMs }?.id
+                            ?: p.textOverlays.lastOrNull()?.id
+                        val anim = mapTextRendererToAnimation(preset.rendererKey)
+                        p.textOverlays.map { if (it.id == targetId) it.copy(animation = anim) else it }
+                    } else p.textOverlays
+                    p.copy(textOverlays = nextTexts, appliedEffects = p.appliedEffects + layer)
+                }
                 _selection.value = TimelineSelection.Effect(layer.id)
+                if (!_isPlaying.value) {
+                    val updated = _activeProject.value
+                    val maxMs = updated.totalDurationMs().coerceAtLeast(1L)
+                    renderFrameAt((start + (dur * 0.35f).toLong().coerceIn(140L, 550L)).coerceIn(0L, maxMs))
+                }
+                previewPairedSfx(preset)
             }
         }
     }
@@ -1084,6 +1481,18 @@ class VideoEditorViewModel(
     fun updateEffectLayer(layerId: String, recordHistory: Boolean = true, transform: (AppliedEffectLayer) -> AppliedEffectLayer) {
         updateProject(recordHistory) { proj ->
             proj.copy(appliedEffects = proj.appliedEffects.map { if (it.id == layerId) transform(it) else it })
+        }
+        if (!_isPlaying.value) {
+            val updated = _activeProject.value
+            val layer = updated.appliedEffects.firstOrNull { it.id == layerId }
+            if (layer != null) {
+                val ph = _playheadMs.value
+                val dur = (layer.endMs - layer.startMs).coerceAtLeast(300L)
+                if (ph < layer.startMs + 120L || ph > layer.endMs) {
+                    val maxMs = updated.totalDurationMs().coerceAtLeast(1L)
+                    renderFrameAt((layer.startMs + (dur * 0.35f).toLong().coerceIn(140L, 550L)).coerceIn(0L, maxMs))
+                }
+            }
         }
     }
 
@@ -1110,6 +1519,13 @@ class VideoEditorViewModel(
         }
         _selection.value = TimelineSelection.Effect(layerId)
         _statusBanner.value = "تم استبدال التأثير بـ «${preset.titleAr}»."
+        if (!_isPlaying.value) {
+            val updated = _activeProject.value
+            val dur = (replaced.endMs - replaced.startMs).coerceAtLeast(300L)
+            val maxMs = updated.totalDurationMs().coerceAtLeast(1L)
+            renderFrameAt((replaced.startMs + (dur * 0.35f).toLong().coerceIn(140L, 550L)).coerceIn(0L, maxMs))
+        }
+        previewPairedSfx(preset)
     }
 
     fun toggleEffectVisibility(layerId: String) {
@@ -1352,33 +1768,179 @@ class VideoEditorViewModel(
         }
     }
 
-    // --- Real H.264 + AAC MP4 Export ---
+    // --- Audio Extraction, TTS, Beat Sync & AI Auto Arrange / Analyze ---
+    fun extractAudioFromClip(clipId: String) {
+        val clip = findClipById(clipId) ?: return
+        if (clip.sourceType != VideoClipSourceType.VIDEO || clip.sourceUri.isBlank()) {
+            _statusBanner.value = "استخراج الصوت متاح لمقاطع الفيديو التي تحتوي على صوت."
+            return
+        }
+        val audioDir = File(appContext.filesDir, "studio_audio").apply { mkdirs() }
+        val outWav = File(audioDir, "extracted_${System.currentTimeMillis()}.wav")
+        viewModelScope.launch {
+            _statusBanner.value = "جارٍ استخراج الصوت من المقطع…"
+            val res = withContext(Dispatchers.IO) {
+                AudioDspAndMixer.extractAudioFromVideoToWav(appContext, clip.sourceUri, outWav)
+            }
+            res.onSuccess { (file, durMs) ->
+                val startMs = _activeProject.value.clipTimeRanges().firstOrNull { it.first.id == clip.id }?.second?.first ?: clip.timelineStartMs
+                val audio = AudioTrackClip(
+                    title = "صوت: ${clip.title}",
+                    sourcePathOrUri = file.absolutePath,
+                    sfxWaveStyle = SfxWaveStyle.CUSTOM_FILE,
+                    startMs = startMs,
+                    durationMs = durMs.coerceIn(300L, 180_000L)
+                )
+                updateProject { it.copy(audioClips = it.audioClips + audio) }
+                updateClipById(clip.id, recordHistory = false) { it.copy(muted = true) }
+                _selection.value = TimelineSelection.Audio(audio.id)
+                _statusBanner.value = "تم استخراج الصوت وإضافته كمسار مستقل (تم كتم صوت المقطع الأصلي)."
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "تعذر استخراج الصوت (قد لا يحتوي الفيديو على مسار صوتي)."
+            }
+        }
+    }
+
+    fun generateTtsIntoTimeline(text: String, preset: StudioTtsVoicePreset) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val audioDir = File(appContext.filesDir, "studio_audio").apply { mkdirs() }
+        val outWav = File(audioDir, "tts_${System.currentTimeMillis()}.wav")
+        viewModelScope.launch {
+            _ttsState.value = StudioAiTaskState.Loading("جارٍ توليد التعليق الصوتي…")
+            StudioTtsHelper.synthesizeToWav(appContext, clean, preset, outWav)
+                .onSuccess { file ->
+                    val durMs = withContext(Dispatchers.IO) {
+                        val pcm = AudioDspAndMixer.readWavPcm16Mono(file)
+                        if (pcm != null && pcm.second > 0) ((pcm.first.size.toLong() * 1000L) / pcm.second).coerceIn(500L, 180_000L)
+                        else ((clean.length * 85L).coerceIn(1200L, 30_000L))
+                    }
+                    val clip = AudioTrackClip(
+                        title = "تعليق: ${clean.take(16)}",
+                        sourcePathOrUri = file.absolutePath,
+                        sfxWaveStyle = SfxWaveStyle.CUSTOM_FILE,
+                        startMs = _playheadMs.value,
+                        durationMs = durMs
+                    )
+                    updateProject { it.copy(audioClips = it.audioClips + clip) }
+                    _selection.value = TimelineSelection.Audio(clip.id)
+                    _ttsState.value = StudioAiTaskState.Success("تم توليد الصوت وإضافته إلى الخط الزمني.")
+                    _statusBanner.value = "تمت إضافة التعليق الصوتي (${preset.labelAr})."
+                }
+                .onFailure { err ->
+                    _ttsState.value = StudioAiTaskState.Error(err.localizedMessage ?: "تعذر توليد الصوت.")
+                }
+        }
+    }
+
+    fun autoArrangeClips() {
+        val clips = _activeProject.value.clips
+        if (clips.size < 2) {
+            _statusBanner.value = "أضف مقطعين على الأقل لترتيبهما تلقائياً."
+            return
+        }
+        val transitions = listOf(
+            VideoTransitionType.CROSSFADE,
+            VideoTransitionType.SLIDE_LEFT,
+            VideoTransitionType.ZOOM_IN,
+            VideoTransitionType.GLITCH_CUT,
+            VideoTransitionType.FLASH_WHITE
+        )
+        val arranged = clips
+            .sortedWith(compareBy<VideoTrackClip> { if (it.sourceType == VideoClipSourceType.IMAGE) 1 else 0 }.thenBy { it.effectiveDurationMs })
+            .mapIndexed { idx, c ->
+                if (idx == 0) c.copy(transitionIn = VideoTransitionType.NONE)
+                else c.copy(transitionIn = transitions[idx % transitions.size], transitionDurationMs = 450L)
+            }
+        updateProject { it.copy(clips = arranged) }
+        _statusBanner.value = "تم ترتيب ${arranged.size} مقاطع تلقائياً مع انتقالات متوازنة."
+    }
+
+    fun syncClipsToAudioBeats(audioId: String) {
+        val proj = _activeProject.value
+        val audio = proj.audioClips.firstOrNull { it.id == audioId } ?: return
+        if (proj.clips.isEmpty()) return
+        viewModelScope.launch {
+            _statusBanner.value = "جارٍ تحليل إيقاع الصوت…"
+            val beats = withContext(Dispatchers.IO) {
+                val sampleRate = 22050
+                val solo = proj.copy(audioClips = listOf(audio.copy(muted = false)))
+                val pcm = AudioDspAndMixer.mixProjectAudioPcm(solo, effectsRepo, (audio.startMs + audio.durationMs).coerceAtLeast(1000L), sampleRate)
+                if (pcm != null) AudioDspAndMixer.detectBeatTimestampsMs(pcm, sampleRate) else emptyList()
+            }
+            if (beats.size < 2) {
+                _statusBanner.value = "لم يتم اكتشاف إيقاعات واضحة كافية في هذا المسار الصوتي."
+                return@launch
+            }
+            val updatedClips = proj.clips.mapIndexed { idx, clip ->
+                val targetStart = if (idx == 0) 0L else beats[idx.coerceAtMost(beats.lastIndex - 1)]
+                val targetEnd = beats[(idx + 1).coerceAtMost(beats.lastIndex)]
+                val desiredDur = (targetEnd - targetStart).coerceIn(400L, clip.sourceDurationMs.coerceAtLeast(400L))
+                clip.copy(
+                    trimEndMs = (clip.trimStartMs + desiredDur).coerceAtMost(clip.sourceDurationMs.coerceAtLeast(clip.trimStartMs + 400L)),
+                    speedCurvePreset = SpeedCurvePreset.NONE
+                )
+            }
+            updateProject { it.copy(clips = updatedClips) }
+            _statusBanner.value = "تمت مزامنة ${updatedClips.size} مقاطع مع ${beats.size} ضربة إيقاع!"
+        }
+    }
+
+    fun analyzeProjectContentWithAi() {
+        val proj = _activeProject.value
+        refreshSuggestedEffects()
+        val suggestions = _suggestedEffects.value.take(3).joinToString("، ") { it.preset.titleAr }
+        val totalSec = String.format("%.1f", proj.totalDurationMs() / 1000f)
+        val tips = buildString {
+            append("تحليل المشروع «${proj.title}»: المدة ${totalSec}ث • ${proj.clips.size} مقاطع • ${proj.textOverlays.size} نصوص • ${proj.audioClips.size} صوتيات.\n")
+            if (proj.clips.size >= 2 && proj.clips.drop(1).all { it.transitionIn == VideoTransitionType.NONE }) {
+                append("• يُنصح بإضافة انتقالات سلسة أو استخدام «ترتيب تلقائي».\n")
+            }
+            if (proj.audioClips.isEmpty()) {
+                append("• أضف موسيقى خلفية أو تعليقاً صوتياً TTS لزيادة التفاعل.\n")
+            }
+            if (proj.clips.all { it.keyframes.isEmpty() } && proj.textOverlays.all { it.keyframes.isEmpty() }) {
+                append("• جرّب إضافة Keyframes للتقريب أو تحريك العناوين.\n")
+            }
+            if (suggestions.isNotBlank()) {
+                append("• مؤثرات مقترحة: $suggestions.")
+            }
+        }
+        _montageChatHistory.value = _montageChatHistory.value + MontageChatMessage(isUser = false, text = tips)
+        _statusBanner.value = "تم تحليل المشروع وإضافة الاقتراحات في محادثة المساعد."
+    }
+
+    // --- Real H.264 + AAC MP4 Export (continues across screens via VideoExportManager) ---
     fun exportMp4(quality: ExportQualityPreset) = exportMp4(
         ExportConfig.fromPreset(quality, includeWatermark = _exportConfig.value.includeWatermark)
     )
 
     fun exportMp4(config: ExportConfig) {
-        if (_exportState.value is VideoExportState.Exporting) return
+        if (container.videoExportManager.isExporting) return
         val proj = _activeProject.value
         updateExportConfig(config)
-        exportJob?.cancel()
-        exportJob = viewModelScope.launch {
-            _exportState.value = VideoExportState.Exporting(0.02f, "جارٍ تجهيز مسارات التصدير…")
-            val outFile = File(repo.exportsDir, "sham_export_${System.currentTimeMillis()}.mp4")
-            exporter.exportProjectToMp4(proj, config, outFile) { p, label ->
-                _exportState.value = VideoExportState.Exporting(p, label)
-            }.onSuccess { res ->
-                _exportState.value = VideoExportState.Completed(
-                    filePath = res.internalFile.absolutePath,
-                    galleryUriString = res.galleryUriString,
-                    durationMs = res.durationMs,
-                    includedAudio = res.includedAudio,
-                    fileSizeBytes = res.fileSizeBytes,
-                    includedWatermark = res.includedWatermark
+        val outFile = File(repo.exportsDir, "sham_export_${System.currentTimeMillis()}.mp4")
+        container.videoExportManager.startExport(
+            projectTitle = proj.title,
+            initialLabel = "جارٍ تجهيز مسارات التصدير…"
+        ) { onProgress ->
+            exporter.exportProjectToMp4(proj, config, outFile, onProgress)
+                .fold(
+                    onSuccess = { res ->
+                        VideoExportState.Completed(
+                            filePath = res.internalFile.absolutePath,
+                            galleryUriString = res.galleryUriString,
+                            durationMs = res.durationMs,
+                            includedAudio = res.includedAudio,
+                            fileSizeBytes = res.fileSizeBytes,
+                            includedWatermark = res.includedWatermark,
+                            statusNote = res.statusNote
+                        )
+                    },
+                    onFailure = { err ->
+                        VideoExportState.Failed(err.localizedMessage ?: "فشل تصدير ملف MP4 على هذا الجهاز.")
+                    }
                 )
-            }.onFailure { err ->
-                _exportState.value = VideoExportState.Failed(err.localizedMessage ?: "فشل تصدير ملف MP4 على هذا الجهاز.")
-            }
         }
     }
 
@@ -1387,9 +1949,12 @@ class VideoEditorViewModel(
         if (file.exists()) DocumentProcessor.shareFile(container.appContext, file, "video/mp4")
     }
 
+    fun cancelExport() {
+        container.videoExportManager.cancelExport()
+    }
+
     fun resetExportState() {
-        exportJob?.cancel()
-        _exportState.value = VideoExportState.Idle
+        container.videoExportManager.resetIfFinished()
     }
 
     private fun findClipById(clipId: String): VideoTrackClip? {
@@ -1444,7 +2009,7 @@ class VideoEditorViewModel(
         super.onCleared()
         playbackJob?.cancel()
         renderJob?.cancel()
-        exportJob?.cancel()
+        // Intentionally do NOT cancel container.videoExportManager so export finishes across screens.
         runCatching { audioPreviewPlayer?.release() }
         audioPreviewPlayer = null
     }

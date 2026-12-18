@@ -285,7 +285,8 @@ class ShamAiRepository(
         attachedBitmaps: List<Bitmap> = emptyList(),
         attachedDocumentText: String? = null,
         forceWebSearch: Boolean = false,
-        forceLocalOnly: Boolean = false
+        forceLocalOnly: Boolean = false,
+        memoryContext: String? = null
     ): Flow<AiStreamEvent> = flow {
         emit(AiStreamEvent.Loading)
 
@@ -310,6 +311,10 @@ class ShamAiRepository(
         }
 
         val enrichedPrompt = buildString {
+            if (!memoryContext.isNullOrBlank()) {
+                append(memoryContext.trim().take(3500))
+                append("\n\n")
+            }
             append(safeUserMessage)
             if (!attachedDocumentText.isNullOrBlank()) {
                 append("\n\n[محتوى المستند المرفق للتحليل]:\n")

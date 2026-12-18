@@ -69,6 +69,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="shamai" android:host="oauth" />
+                <data android:scheme="shamai" android:host="link" />
             </intent-filter>
         </activity>
 

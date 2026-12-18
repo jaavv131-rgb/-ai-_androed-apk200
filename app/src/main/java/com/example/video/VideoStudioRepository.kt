@@ -43,27 +43,39 @@ class VideoStudioRepository(context: Context) {
     }
 
     suspend fun createStarterProject(title: String = "مونتاج شام الأول"): VideoProject {
+        val (frontFile, backFile) = withContext(Dispatchers.IO) {
+            PreviewModelAssets.ensureStarterMediaFiles(appContext)
+        }
         val starter = VideoProject(
             title = title,
-            aspectRatio = VideoAspectRatio.LANDSCAPE_16_9,
+            aspectRatio = VideoAspectRatio.PORTRAIT_4_5,
             clips = listOf(
                 VideoTrackClip(
-                    title = "مشهد افتتاحي — شام AI",
-                    sourceType = VideoClipSourceType.COLOR_CARD,
+                    sourceUri = frontFile.takeIf { it.exists() }?.absolutePath.orEmpty(),
+                    title = "صورة المعاينة 1",
+                    sourceType = if (frontFile.exists()) VideoClipSourceType.IMAGE else VideoClipSourceType.COLOR_CARD,
                     trimStartMs = 0L,
                     trimEndMs = 3500L,
                     sourceDurationMs = 3500L,
+                    transitionIn = VideoTransitionType.NONE,
+                    transitionDurationMs = 0L,
+                    transform = ClipTransformSettings(fitMode = ClipFitMode.FILL),
                     accentColorHex = 0xFF10B981
+                ),
+                VideoTrackClip(
+                    sourceUri = backFile.takeIf { it.exists() }?.absolutePath.orEmpty(),
+                    title = "صورة المعاينة 2",
+                    sourceType = if (backFile.exists()) VideoClipSourceType.IMAGE else VideoClipSourceType.COLOR_CARD,
+                    trimStartMs = 0L,
+                    trimEndMs = 3500L,
+                    sourceDurationMs = 3500L,
+                    transitionIn = VideoTransitionType.CROSSFADE,
+                    transitionDurationMs = 600L,
+                    transform = ClipTransformSettings(fitMode = ClipFitMode.FILL),
+                    accentColorHex = 0xFF38BDF8
                 )
             ),
-            textOverlays = listOf(
-                TextOverlayItem(
-                    text = "أهلاً بك في استوديو Sham AI",
-                    startMs = 200L,
-                    endMs = 3200L,
-                    animation = TextAnimationStyle.FADE_UP
-                )
-            )
+            textOverlays = emptyList()
         )
         return saveProject(starter)
     }
@@ -198,6 +210,9 @@ class VideoStudioRepository(context: Context) {
                     put("strokeColorHex", t.strokeColorHex); put("strokeWidth", t.strokeWidth.toDouble())
                     put("rotationDeg", t.rotationDeg.toDouble()); put("opacity", t.opacity.toDouble())
                     put("letterSpacing", t.letterSpacing.toDouble())
+                    put("shadowColorHex", t.shadowColorHex)
+                    put("shadowRadius", t.shadowRadius.toDouble())
+                    put("animSpeed", t.animSpeed.toDouble())
                     put("keyframes", encodeKeyframes(t.keyframes))
                 })
             }
@@ -224,6 +239,7 @@ class VideoStudioRepository(context: Context) {
                     put("pitchFactor", a.pitchFactor.toDouble()); put("echoEnabled", a.echoEnabled)
                     put("audioFilter", a.audioFilter)
                     put("noiseReduction", a.noiseReduction); put("voiceEnhance", a.voiceEnhance)
+                    put("reversed", a.reversed)
                 })
             }
         })
@@ -235,6 +251,7 @@ class VideoStudioRepository(context: Context) {
                     put("startMs", e.startMs); put("endMs", e.endMs)
                     put("intensity", e.tweaks.intensity.toDouble()); put("speed", e.tweaks.speed.toDouble())
                     put("tintColorHex", e.tweaks.tintColorHex); put("directionDeg", e.tweaks.directionDeg.toDouble())
+                    put("reversed", e.tweaks.reversed)
                     put("isVisible", e.isVisible); put("opacity", e.opacity.toDouble())
                     put("customAssetPath", e.customAssetPath)
                 })
@@ -249,6 +266,8 @@ class VideoStudioRepository(context: Context) {
                 put("offsetX", k.offsetX.toDouble()); put("offsetY", k.offsetY.toDouble())
                 put("scale", k.scale.toDouble()); put("rotationDeg", k.rotationDeg.toDouble())
                 put("opacity", k.opacity.toDouble()); put("easing", k.easing.key)
+                put("bezierX1", k.bezierX1.toDouble()); put("bezierY1", k.bezierY1.toDouble())
+                put("bezierX2", k.bezierX2.toDouble()); put("bezierY2", k.bezierY2.toDouble())
             })
         }
     }
@@ -267,7 +286,11 @@ class VideoStudioRepository(context: Context) {
                         scale = k.optDouble("scale", 1.0).toFloat(),
                         rotationDeg = k.optDouble("rotationDeg", 0.0).toFloat(),
                         opacity = k.optDouble("opacity", 1.0).toFloat(),
-                        easing = KeyframeEasing.fromKey(k.optString("easing"))
+                        easing = KeyframeEasing.fromKey(k.optString("easing")),
+                        bezierX1 = k.optDouble("bezierX1", 0.42).toFloat().coerceIn(0f, 1f),
+                        bezierY1 = k.optDouble("bezierY1", 0.0).toFloat().coerceIn(-0.5f, 1.5f),
+                        bezierX2 = k.optDouble("bezierX2", 0.58).toFloat().coerceIn(0f, 1f),
+                        bezierY2 = k.optDouble("bezierY2", 1.0).toFloat().coerceIn(-0.5f, 1.5f)
                     )
                 )
             }
@@ -338,6 +361,24 @@ class VideoStudioRepository(context: Context) {
         })
         put("opacity", c.opacity.toDouble())
         put("blendMode", c.blendMode)
+        put("slowMoMode", c.slowMoMode.key)
+        c.motionTrack?.let { mt ->
+            put("motionTrack", JSONObject().apply {
+                put("targetX", mt.targetX.toDouble())
+                put("targetY", mt.targetY.toDouble())
+                put("boxSize", mt.boxSize.toDouble())
+                put("samples", JSONArray().apply {
+                    mt.samples.forEach { s ->
+                        put(JSONObject().apply {
+                            put("t", s.timeOffsetMs)
+                            put("x", s.xNorm.toDouble())
+                            put("y", s.yNorm.toDouble())
+                            put("c", s.confidence.toDouble())
+                        })
+                    }
+                })
+            })
+        }
         put("colorGrading", JSONObject().apply {
             val g = c.colorGrading
             put("brightness", g.brightness.toDouble()); put("contrast", g.contrast.toDouble())
@@ -397,6 +438,9 @@ class VideoStudioRepository(context: Context) {
                             rotationDeg = t.optDouble("rotationDeg", 0.0).toFloat(),
                             opacity = t.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
                             letterSpacing = t.optDouble("letterSpacing", 0.0).toFloat(),
+                            shadowColorHex = t.optLong("shadowColorHex", 0xCC000000L),
+                            shadowRadius = t.optDouble("shadowRadius", 0.0).toFloat().coerceIn(0f, 32f),
+                            animSpeed = t.optDouble("animSpeed", 1.0).toFloat().coerceIn(0.25f, 3.0f),
                             keyframes = decodeKeyframes(t.optJSONArray("keyframes"))
                         )
                     )
@@ -443,7 +487,8 @@ class VideoStudioRepository(context: Context) {
                             echoEnabled = a.optBoolean("echoEnabled", false),
                             audioFilter = a.optString("audioFilter").ifBlank { "none" },
                             noiseReduction = a.optBoolean("noiseReduction", false),
-                            voiceEnhance = a.optBoolean("voiceEnhance", false)
+                            voiceEnhance = a.optBoolean("voiceEnhance", false),
+                            reversed = a.optBoolean("reversed", false)
                         )
                     )
                 }
@@ -466,7 +511,8 @@ class VideoStudioRepository(context: Context) {
                                 speed = e.optDouble("speed", 1.0).toFloat(),
                                 tintColorHex = e.optLong("tintColorHex", 0xFF10B981L),
                                 directionDeg = e.optDouble("directionDeg", 0.0).toFloat(),
-                                durationMs = (e.optLong("endMs", 3000L) - e.optLong("startMs", 0L)).coerceAtLeast(300L)
+                                durationMs = (e.optLong("endMs", 3000L) - e.optLong("startMs", 0L)).coerceAtLeast(300L),
+                                reversed = e.optBoolean("reversed", false)
                             ),
                             isVisible = e.optBoolean("isVisible", true),
                             opacity = e.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
@@ -497,7 +543,7 @@ class VideoStudioRepository(context: Context) {
                             add(
                                 SpeedCurvePoint(
                                     positionNorm = po.optDouble("pos", 0.0).toFloat().coerceIn(0f, 1f),
-                                    speed = po.optDouble("speed", 1.0).toFloat().coerceIn(0.2f, 4.0f)
+                                    speed = po.optDouble("speed", 1.0).toFloat().coerceIn(SpeedCurveEvaluator.MIN_CURVE_SPEED, SpeedCurveEvaluator.MAX_CURVE_SPEED)
                                 )
                             )
                         }
@@ -567,6 +613,31 @@ class VideoStudioRepository(context: Context) {
                         ) else BeautySettings(),
                         opacity = c.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
                         blendMode = c.optString("blendMode").ifBlank { "normal" },
+                        slowMoMode = SlowMoInterpolationMode.fromKey(c.optString("slowMoMode")),
+                        motionTrack = c.optJSONObject("motionTrack")?.let { mt ->
+                            val sArr = mt.optJSONArray("samples")
+                            val samples = buildList {
+                                if (sArr != null) {
+                                    for (j in 0 until sArr.length()) {
+                                        val so = sArr.getJSONObject(j)
+                                        add(
+                                            MotionTrackSample(
+                                                timeOffsetMs = so.optLong("t", 0L),
+                                                xNorm = so.optDouble("x", 0.5).toFloat(),
+                                                yNorm = so.optDouble("y", 0.5).toFloat(),
+                                                confidence = so.optDouble("c", 1.0).toFloat()
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            MotionTrackData(
+                                targetX = mt.optDouble("targetX", 0.5).toFloat(),
+                                targetY = mt.optDouble("targetY", 0.5).toFloat(),
+                                boxSize = mt.optDouble("boxSize", 0.16).toFloat(),
+                                samples = samples
+                            )
+                        },
                         colorGrading = ColorGradingSettings(
                             brightness = gObj.optDouble("brightness", 0.0).toFloat(),
                             contrast = gObj.optDouble("contrast", 1.0).toFloat(),

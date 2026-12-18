@@ -52,7 +52,7 @@ data class ShamSettingsState(
     val deviceSessionUid: String = "",
     val deviceSessionEpoch: Long = -1L,
     val preferOfflineLocalMode: Boolean = false,
-    val exportWatermarkEnabled: Boolean = true,
+    val exportWatermarkEnabled: Boolean = false,
     val mapDarkMode: Boolean = true,
     val mapStyleKey: String = "standard",
     val mapOfflineOnly: Boolean = false
@@ -111,7 +111,7 @@ class SettingsDataStore(private val context: Context) {
             deviceSessionUid = prefs[Keys.DEVICE_SESSION_UID] ?: "",
             deviceSessionEpoch = prefs[Keys.DEVICE_SESSION_EPOCH] ?: -1L,
             preferOfflineLocalMode = prefs[Keys.PREFER_OFFLINE_LOCAL] ?: false,
-            exportWatermarkEnabled = prefs[Keys.EXPORT_WATERMARK] ?: true,
+            exportWatermarkEnabled = prefs[Keys.EXPORT_WATERMARK] ?: false,
             mapDarkMode = prefs[Keys.MAP_DARK_MODE] ?: true,
             mapStyleKey = prefs[Keys.MAP_STYLE_KEY] ?: "standard",
             mapOfflineOnly = prefs[Keys.MAP_OFFLINE_ONLY] ?: false

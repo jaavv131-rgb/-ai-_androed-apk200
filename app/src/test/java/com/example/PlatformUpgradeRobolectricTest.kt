@@ -174,15 +174,17 @@ class PlatformUpgradeRobolectricTest {
     }
 
     @Test
-    fun effectsCatalogHasOver6000StrictlyUniquePresetsAndDspWorks() = runBlocking {
+    fun effectsCatalogHasStrictlyUniqueDeduplicatedPresetsAndDspWorks() = runBlocking {
         val all = EffectsCatalogEngine.allPresets()
-        assertTrue("Expected >= 6000 presets, got ${all.size}", all.size >= 6000)
+        assertTrue("Expected curated deduplicated catalog in 250..499, got ${all.size}", all.size in 250..499)
         assertEquals(20, EffectCategory.entries.size)
         EffectCategory.entries.forEach { cat ->
             assertTrue("Missing category $cat", all.any { it.category == cat })
         }
         assertEquals("IDs must be unique", all.size, all.map { it.id }.toSet().size)
-        assertEquals("Titles must be unique", all.size, all.map { it.titleAr }.toSet().size)
+        assertEquals("Arabic titles must be unique", all.size, all.map { it.titleAr.trim().lowercase() }.toSet().size)
+        assertEquals("English titles must be unique", all.size, all.map { it.englishTitle.trim().lowercase() }.toSet().size)
+        assertEquals("Renderer keys must be unique", all.size, all.map { it.rendererKey }.toSet().size)
         assertEquals("Executable signatures must be unique", all.size, all.map { EffectsCatalogEngine.signatureOf(it) }.toSet().size)
 
         val repo = EffectsLibraryRepository(context)

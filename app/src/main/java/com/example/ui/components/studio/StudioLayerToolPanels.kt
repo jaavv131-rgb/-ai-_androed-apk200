@@ -47,6 +47,7 @@ import com.example.video.CanvasBgType
 import com.example.video.StickerOverlayItem
 import com.example.video.TextAnimationStyle
 import com.example.video.TextOverlayItem
+import com.example.video.TextTemplateCatalog
 import com.example.video.VideoAspectRatio
 import com.example.video.VoiceFilterPreset
 import kotlin.math.roundToInt
@@ -120,7 +121,10 @@ fun TextInspectorPanel(
     onUpdate: ((TextOverlayItem) -> TextOverlayItem) -> Unit,
     onAddKeyframe: () -> Unit,
     onDelete: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onOpenTemplates: () -> Unit = {},
+    onOpenFonts: () -> Unit = {},
+    onOpenKeyframes: () -> Unit = onAddKeyframe
 ) {
     val isEn = LocalStudioEnglish.current
     Column(Modifier.fillMaxWidth().background(StudioThemeTokens.PanelBg)) {
@@ -144,6 +148,49 @@ fun TextInspectorPanel(
                 label = { Text(st("النص", "Text")) },
                 modifier = Modifier.fillMaxWidth()
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(st("قوالب جاهزة:", "Templates:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onOpenTemplates, modifier = Modifier.testTag("text_inspector_templates_btn")) {
+                        Text(st("معرض القوالب (100)", "100 Templates"))
+                    }
+                    OutlinedButton(onClick = onOpenFonts, modifier = Modifier.testTag("text_inspector_fonts_btn")) {
+                        Text(st("الخطوط (28+)", "28+ Fonts"))
+                    }
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(TextTemplateCatalog.templates.take(24), key = { it.id }) { tpl ->
+                    FilterChip(
+                        selected = item.animation == tpl.animation && item.textColorHex == tpl.textColorHex,
+                        onClick = {
+                            onUpdate {
+                                it.copy(
+                                    text = it.text.ifBlank { tpl.sampleTextAr },
+                                    fontKey = tpl.fontKey,
+                                    animation = tpl.animation,
+                                    textColorHex = tpl.textColorHex,
+                                    bgColorHex = tpl.bgColorHex,
+                                    strokeColorHex = tpl.strokeColorHex,
+                                    strokeWidth = tpl.strokeWidth,
+                                    shadowColorHex = tpl.shadowColorHex,
+                                    shadowRadius = tpl.shadowRadius,
+                                    animSpeed = tpl.animSpeed,
+                                    fontSizeSp = tpl.fontSizeSp,
+                                    letterSpacing = tpl.letterSpacing,
+                                    isBold = tpl.isBold
+                                )
+                            }
+                        },
+                        label = { Text(if (isEn) tpl.nameEn else tpl.nameAr) },
+                        modifier = Modifier.testTag("text_tpl_${tpl.id}")
+                    )
+                }
+            }
             Text(st("الخط:", "Font:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(ArabicFontOption.entries) { opt ->
@@ -166,8 +213,11 @@ fun TextInspectorPanel(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(selected = item.isBold, onClick = { onUpdate { it.copy(isBold = !it.isBold) } }, label = { Text(st("عريض", "Bold")) })
-                OutlinedButton(onClick = onAddKeyframe) { Text("◆ ${st("إطار مفتاحي", "Keyframe")} (${item.keyframes.size})") }
+                OutlinedButton(onClick = onOpenKeyframes, modifier = Modifier.testTag("text_inspector_keyframes_btn")) {
+                    Text("◆ ${st("إطارات مفتاحية", "Keyframes")} (${item.keyframes.size})")
+                }
             }
+            StudioLabeledSlider(st("سرعة الحركة", "Anim Speed"), "${String.format("%.2f", item.animSpeed)}x", item.animSpeed, 0.25f..3.0f, { v -> onUpdate { it.copy(animSpeed = v) } })
             Text(st("لون النص:", "Text Color:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
             StudioColorSwatchRow(selectedHex = item.textColorHex, onSelect = { c -> onUpdate { it.copy(textColorHex = c) } })
             Text(st("لون الخلفية:", "Background:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
@@ -175,6 +225,9 @@ fun TextInspectorPanel(
                 val withAlpha = if ((c ushr 24) == 0L) 0L else (0xAAL shl 24) or (c and 0x00FFFFFFL)
                 onUpdate { it.copy(bgColorHex = withAlpha) }
             })
+            Text(st("لون الظل:", "Shadow Color:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
+            StudioColorSwatchRow(selectedHex = item.shadowColorHex, onSelect = { c -> onUpdate { it.copy(shadowColorHex = c) } })
+            StudioLabeledSlider(st("نطاق الظل", "Shadow Radius"), "${String.format("%.1f", item.shadowRadius)}", item.shadowRadius, 0f..18f, { v -> onUpdate { it.copy(shadowRadius = v) } })
             Text(st("لون الإطار (Stroke):", "Stroke Color:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
             StudioColorSwatchRow(selectedHex = item.strokeColorHex, onSelect = { c -> onUpdate { it.copy(strokeColorHex = c) } })
             StudioLabeledSlider(st("سمك الإطار", "Stroke Width"), "${String.format("%.1f", item.strokeWidth)}", item.strokeWidth, 0f..6f, { v -> onUpdate { it.copy(strokeWidth = v) } })
@@ -197,7 +250,8 @@ fun StickerInspectorPanel(
     onUpdate: ((StickerOverlayItem) -> StickerOverlayItem) -> Unit,
     onAddKeyframe: () -> Unit,
     onDelete: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onOpenKeyframes: () -> Unit = onAddKeyframe
 ) {
     Column(Modifier.fillMaxWidth().background(StudioThemeTokens.PanelBg)) {
         StudioPanelHeader(
@@ -213,7 +267,9 @@ fun StickerInspectorPanel(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)
         ) {
-            OutlinedButton(onClick = onAddKeyframe) { Text("◆ ${st("إطار مفتاحي", "Keyframe")} (${item.keyframes.size})") }
+            OutlinedButton(onClick = onOpenKeyframes, modifier = Modifier.testTag("sticker_inspector_keyframes_btn")) {
+                Text("◆ ${st("إطارات مفتاحية", "Keyframes")} (${item.keyframes.size})")
+            }
             StudioLabeledSlider(st("الحجم", "Scale"), "${String.format("%.2f", item.scale)}x", item.scale, 0.3f..3.0f, { v -> onUpdate { it.copy(scale = v) } })
             StudioLabeledSlider(st("الموضع X", "Pos X"), "${(item.xNorm * 100).roundToInt()}%", item.xNorm, 0.05f..0.95f, { v -> onUpdate { it.copy(xNorm = v) } })
             StudioLabeledSlider(st("الموضع Y", "Pos Y"), "${(item.yNorm * 100).roundToInt()}%", item.yNorm, 0.05f..0.95f, { v -> onUpdate { it.copy(yNorm = v) } })
@@ -275,6 +331,17 @@ fun EffectInspectorPanel(
             StudioLabeledSlider(st("السرعة", "Speed"), "${String.format("%.2f", layer.tweaks.speed)}x", layer.tweaks.speed, 0.25f..2.5f, { v ->
                 onUpdate { it.copy(tweaks = it.tweaks.copy(speed = v)) }
             })
+            StudioLabeledSlider(st("الاتجاه", "Direction"), "${layer.tweaks.directionDeg.roundToInt()}°", layer.tweaks.directionDeg.coerceIn(0f, 360f), 0f..360f, { v ->
+                onUpdate { it.copy(tweaks = it.tweaks.copy(directionDeg = v)) }
+            })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(
+                    selected = layer.tweaks.reversed,
+                    onClick = { onUpdate { it.copy(tweaks = it.tweaks.copy(reversed = !it.tweaks.reversed)) } },
+                    label = { Text(st("↺ عكس التأثير", "↺ Reverse Effect")) },
+                    modifier = Modifier.testTag("effect_inspector_reverse_chip")
+                )
+            }
             StudioLabeledSlider(st("الشفافية", "Opacity"), "${(layer.opacity * 100).roundToInt()}%", layer.opacity, 0.05f..1f, { v ->
                 onUpdate { it.copy(opacity = v) }
             })
@@ -302,7 +369,8 @@ fun AudioInspectorPanel(
     onUpdate: ((AudioTrackClip) -> AudioTrackClip) -> Unit,
     onPreview: () -> Unit,
     onDelete: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onSyncBeats: () -> Unit = {}
 ) {
     val isEn = LocalStudioEnglish.current
     Column(Modifier.fillMaxWidth().background(StudioThemeTokens.PanelBg)) {
@@ -330,6 +398,18 @@ fun AudioInspectorPanel(
                 FilterChip(selected = audio.noiseReduction, onClick = { onUpdate { it.copy(noiseReduction = !it.noiseReduction) } }, label = { Text(st("تقليل الضوضاء", "Denoise")) })
                 FilterChip(selected = audio.voiceEnhance, onClick = { onUpdate { it.copy(voiceEnhance = !it.voiceEnhance) } }, label = { Text(st("تحسين الصوت", "Enhance")) })
                 FilterChip(selected = audio.echoEnabled, onClick = { onUpdate { it.copy(echoEnabled = !it.echoEnabled) } }, label = { Text(st("صدى", "Echo")) })
+                FilterChip(
+                    selected = audio.reversed,
+                    onClick = { onUpdate { it.copy(reversed = !it.reversed) } },
+                    label = { Text(st("↺ عكس", "↺ Reverse")) },
+                    modifier = Modifier.testTag("audio_inspector_reverse_chip")
+                )
+            }
+            OutlinedButton(
+                onClick = onSyncBeats,
+                modifier = Modifier.fillMaxWidth().testTag("audio_beat_sync_btn")
+            ) {
+                Text(st("♪ مزامنة الإيقاع التلقائية (Beat Sync)", "♪ Auto Beat Sync"))
             }
             Text(st("فلتر الصوت:", "Voice Filter:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

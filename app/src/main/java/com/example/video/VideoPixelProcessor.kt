@@ -1,7 +1,11 @@
 package com.example.video
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import kotlin.math.PI
@@ -469,6 +473,446 @@ object VideoPixelProcessor {
             if (acc >= target) return i
         }
         return 255
+    }
+
+    /**
+     * Real bitmap mirror: mode 0 = horizontal (left -> right), 1 = vertical (top -> bottom),
+     * 2 = quad kaleidoscope (top-left quadrant mirrored into all 4 quadrants).
+     */
+    fun applyMirror(src: Bitmap, mode: Int = 0): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = pixels.copyOf()
+        val halfW = w / 2
+        val halfH = h / 2
+        when (mode) {
+            1 -> {
+                for (y in 0 until halfH) {
+                    val srcRow = y * w
+                    val dstRow = (h - 1 - y) * w
+                    System.arraycopy(pixels, srcRow, out, dstRow, w)
+                }
+            }
+            2 -> {
+                for (y in 0 until halfH) {
+                    val srcRow = y * w
+                    val botRow = (h - 1 - y) * w
+                    for (x in 0 until halfW) {
+                        val c = pixels[srcRow + x]
+                        val mx = w - 1 - x
+                        out[srcRow + mx] = c
+                        out[botRow + x] = c
+                        out[botRow + mx] = c
+                    }
+                }
+            }
+            else -> {
+                for (y in 0 until h) {
+                    val row = y * w
+                    for (x in 0 until halfW) {
+                        out[row + (w - 1 - x)] = pixels[row + x]
+                    }
+                }
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real chromatic aberration / RGB channel split directly shifting Red and Blue pixels.
+     */
+    fun applyRgbSplit(src: Bitmap, shiftX: Int, shiftY: Int = 0, intensity: Float = 1f): Bitmap {
+        val w = src.width
+        val h = src.height
+        val alphaMix = intensity.coerceIn(0f, 1f)
+        if ((shiftX == 0 && shiftY == 0) || alphaMix <= 0.01f) return src
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = IntArray(w * h)
+        val inv = 1f - alphaMix
+        for (y in 0 until h) {
+            val row = y * w
+            val ry = (y + shiftY).coerceIn(0, h - 1) * w
+            val by = (y - shiftY).coerceIn(0, h - 1) * w
+            for (x in 0 until w) {
+                val orig = pixels[row + x]
+                val a = (orig ushr 24) and 0xFF
+                val g = (orig ushr 8) and 0xFF
+                val rOrig = (orig ushr 16) and 0xFF
+                val bOrig = orig and 0xFF
+                val rx = (x + shiftX).coerceIn(0, w - 1)
+                val bx = (x - shiftX).coerceIn(0, w - 1)
+                val rShift = (pixels[ry + rx] ushr 16) and 0xFF
+                val bShift = pixels[by + bx] and 0xFF
+                val r = (rOrig * inv + rShift * alphaMix).roundToInt().coerceIn(0, 255)
+                val b = (bOrig * inv + bShift * alphaMix).roundToInt().coerceIn(0, 255)
+                out[row + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real deterministic pixelation / mosaic via block-center sampling (fast on mid-range CPUs).
+     */
+    fun applyPixelMosaic(src: Bitmap, blockSize: Int): Bitmap {
+        val bs = blockSize.coerceIn(2, 64)
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = IntArray(w * h)
+        var by = 0
+        while (by < h) {
+            val sy = (by + bs / 2).coerceAtMost(h - 1)
+            val yEnd = (by + bs).coerceAtMost(h)
+            var bx = 0
+            while (bx < w) {
+                val sx = (bx + bs / 2).coerceAtMost(w - 1)
+                val sample = pixels[sy * w + sx]
+                val xEnd = (bx + bs).coerceAtMost(w)
+                for (y in by until yEnd) {
+                    val row = y * w
+                    for (x in bx until xEnd) {
+                        out[row + x] = sample
+                    }
+                }
+                bx += bs
+            }
+            by += bs
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real Sobel edge detector rendering glowing neon edges (or dark ink sketch when [invertToSketch]).
+     */
+    fun applyNeonEdges(
+        src: Bitmap,
+        tintColor: Int,
+        intensity: Float = 0.85f,
+        backgroundDim: Float = 0.30f,
+        invertToSketch: Boolean = false
+    ): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val luma = IntArray(w * h)
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            luma[i] = ((px ushr 16 and 0xFF) * 77 + (px ushr 8 and 0xFF) * 150 + (px and 0xFF) * 29) ushr 8
+        }
+        val tr = Color.red(tintColor)
+        val tg = Color.green(tintColor)
+        val tb = Color.blue(tintColor)
+        val strength = intensity.coerceIn(0.05f, 1f)
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            val ym = (y - 1).coerceAtLeast(0) * w
+            val y0 = y * w
+            val yp = (y + 1).coerceAtMost(h - 1) * w
+            for (x in 0 until w) {
+                val xm = (x - 1).coerceAtLeast(0)
+                val xp = (x + 1).coerceAtMost(w - 1)
+                val gx = -luma[ym + xm] + luma[ym + xp] - 2 * luma[y0 + xm] + 2 * luma[y0 + xp] - luma[yp + xm] + luma[yp + xp]
+                val gy = -luma[ym + xm] - 2 * luma[ym + x] - luma[ym + xp] + luma[yp + xm] + 2 * luma[yp + x] + luma[yp + xp]
+                val mag = ((abs(gx) + abs(gy)) * strength * 0.55f).coerceIn(0f, 255f) / 255f
+                val orig = pixels[y0 + x]
+                val a = (orig ushr 24) and 0xFF
+                val r: Int
+                val g: Int
+                val b: Int
+                if (invertToSketch) {
+                    val ink = (1f - mag * 0.92f).coerceIn(0.05f, 1f)
+                    val paper = 242f * ink
+                    r = (((orig ushr 16 and 0xFF) * (1f - strength)) + paper * strength).roundToInt().coerceIn(0, 255)
+                    g = (((orig ushr 8 and 0xFF) * (1f - strength)) + paper * strength).roundToInt().coerceIn(0, 255)
+                    b = (((orig and 0xFF) * (1f - strength)) + paper * strength).roundToInt().coerceIn(0, 255)
+                } else {
+                    r = ((orig ushr 16 and 0xFF) * backgroundDim + tr * mag).roundToInt().coerceIn(0, 255)
+                    g = ((orig ushr 8 and 0xFF) * backgroundDim + tg * mag).roundToInt().coerceIn(0, 255)
+                    b = ((orig and 0xFF) * backgroundDim + tb * mag).roundToInt().coerceIn(0, 255)
+                }
+                out[y0 + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real cartoon / anime posterization + dark ink outline on edges.
+     */
+    fun applyCartoonQuantize(src: Bitmap, levels: Int = 5, intensity: Float = 0.85f): Bitmap {
+        val w = src.width
+        val h = src.height
+        val lv = levels.coerceIn(2, 12).toFloat()
+        val mix = intensity.coerceIn(0.1f, 1f)
+        val inv = 1f - mix
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            val row = y * w
+            val nextRow = (y + 1).coerceAtMost(h - 1) * w
+            for (x in 0 until w) {
+                val px = pixels[row + x]
+                val a = (px ushr 24) and 0xFF
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                val qr = ((((r / 255f) * lv).roundToInt() / lv) * 255f).roundToInt().coerceIn(0, 255)
+                val qg = ((((g / 255f) * lv).roundToInt() / lv) * 255f).roundToInt().coerceIn(0, 255)
+                val qb = ((((b / 255f) * lv).roundToInt() / lv) * 255f).roundToInt().coerceIn(0, 255)
+                val right = pixels[row + (x + 1).coerceAtMost(w - 1)]
+                val down = pixels[nextRow + x]
+                val diff = abs(quickLuma(px) - quickLuma(right)) + abs(quickLuma(px) - quickLuma(down))
+                val edgeDark = if (diff > 42f) (1f - 0.72f * mix) else 1f
+                val fr = ((r * inv + qr * mix) * edgeDark).roundToInt().coerceIn(0, 255)
+                val fg = ((g * inv + qg * mix) * edgeDark).roundToInt().coerceIn(0, 255)
+                val fb = ((b * inv + qb * mix) * edgeDark).roundToInt().coerceIn(0, 255)
+                out[row + x] = (a shl 24) or (fr shl 16) or (fg shl 8) or fb
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real bottom water/glass reflection with horizontal sine ripple and fade mask.
+     */
+    fun applyWaterReflection(src: Bitmap, intensity: Float = 0.8f, timeSec: Float = 0f, ripple: Boolean = true): Bitmap {
+        val w = src.width
+        val h = src.height
+        val horizon = (h * 0.58f).roundToInt().coerceIn(1, h - 1)
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = pixels.copyOf()
+        val strength = intensity.coerceIn(0.1f, 1f)
+        val reflH = (h - horizon).coerceAtLeast(1)
+        for (y in horizon until h) {
+            val depth = (y - horizon).toFloat() / reflH
+            val srcY = (horizon - (y - horizon)).coerceIn(0, horizon - 1)
+            val waveShift = if (ripple) (sin(depth * 26f + timeSec * 5.5f) * w * 0.018f * (0.3f + depth)).roundToInt() else 0
+            val blend = ((1f - depth * 0.42f) * strength * 0.78f).coerceIn(0.05f, 0.88f)
+            val inv = 1f - blend
+            val dstRow = y * w
+            val srcRow = srcY * w
+            for (x in 0 until w) {
+                val sx = (x + waveShift).coerceIn(0, w - 1)
+                val refPx = pixels[srcRow + sx]
+                val basePx = pixels[dstRow + x]
+                val a = (basePx ushr 24) and 0xFF
+                val r = (((basePx ushr 16 and 0xFF) * inv + (refPx ushr 16 and 0xFF) * blend) * 0.88f).roundToInt().coerceIn(0, 255)
+                val g = (((basePx ushr 8 and 0xFF) * inv + (refPx ushr 8 and 0xFF) * blend) * 0.94f).roundToInt().coerceIn(0, 255)
+                val b = (((basePx and 0xFF) * inv + (refPx and 0xFF) * blend) * 1.04f).roundToInt().coerceIn(0, 255)
+                out[dstRow + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real duotone gradient map or 5-stop thermal infrared heat camera color remap.
+     */
+    fun applyDuotoneOrThermal(
+        src: Bitmap,
+        darkColor: Int,
+        lightColor: Int,
+        intensity: Float = 0.85f,
+        thermal: Boolean = false
+    ): Bitmap {
+        val w = src.width
+        val h = src.height
+        val mix = intensity.coerceIn(0.05f, 1f)
+        val inv = 1f - mix
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val dr = Color.red(darkColor)
+        val dg = Color.green(darkColor)
+        val db = Color.blue(darkColor)
+        val lr = Color.red(lightColor)
+        val lg = Color.green(lightColor)
+        val lb = Color.blue(lightColor)
+        val out = IntArray(w * h)
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val a = (px ushr 24) and 0xFF
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            val t = (quickLuma(px) / 255f).coerceIn(0f, 1f)
+            val mr: Int
+            val mg: Int
+            val mb: Int
+            if (thermal) {
+                when {
+                    t < 0.25f -> { val k = t / 0.25f; mr = (20 * (1 - k)).roundToInt(); mg = (255 * k).roundToInt(); mb = (140 + 115 * k).roundToInt() }
+                    t < 0.50f -> { val k = (t - 0.25f) / 0.25f; mr = 0; mg = 255; mb = (255 * (1 - k)).roundToInt() }
+                    t < 0.75f -> { val k = (t - 0.50f) / 0.25f; mr = (255 * k).roundToInt(); mg = 255; mb = 0 }
+                    else -> { val k = (t - 0.75f) / 0.25f; mr = 255; mg = (255 * (1 - k)).roundToInt(); mb = (40 * k).roundToInt() }
+                }
+            } else {
+                mr = (dr + (lr - dr) * t).roundToInt()
+                mg = (dg + (lg - dg) * t).roundToInt()
+                mb = (db + (lb - db) * t).roundToInt()
+            }
+            out[i] = (a shl 24) or
+                ((r * inv + mr * mix).roundToInt().coerceIn(0, 255) shl 16) or
+                ((g * inv + mg * mix).roundToInt().coerceIn(0, 255) shl 8) or
+                (b * inv + mb * mix).roundToInt().coerceIn(0, 255)
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real multi-tap directional motion blur along ([dx], [dy]).
+     */
+    fun applyMotionBlur(src: Bitmap, dx: Float, dy: Float, taps: Int = 5): Bitmap {
+        val count = taps.coerceIn(3, 9)
+        if (abs(dx) < 0.5f && abs(dy) < 0.5f) return src
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = IntArray(w * h)
+        val half = (count - 1) / 2f
+        val offsetsX = IntArray(count) { i -> ((i - half) * dx / half.coerceAtLeast(1f)).roundToInt() }
+        val offsetsY = IntArray(count) { i -> ((i - half) * dy / half.coerceAtLeast(1f)).roundToInt() }
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var sr = 0; var sg = 0; var sb = 0; var sa = 0
+                for (k in 0 until count) {
+                    val sx = (x + offsetsX[k]).coerceIn(0, w - 1)
+                    val sy = (y + offsetsY[k]).coerceIn(0, h - 1)
+                    val p = pixels[sy * w + sx]
+                    sa += (p ushr 24) and 0xFF
+                    sr += (p ushr 16) and 0xFF
+                    sg += (p ushr 8) and 0xFF
+                    sb += p and 0xFF
+                }
+                out[row + x] = ((sa / count) shl 24) or ((sr / count) shl 16) or ((sg / count) shl 8) or (sb / count)
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real glowing silhouette aura computed from local smart-border foreground segmentation.
+     */
+    fun applyBodyAura(src: Bitmap, tintColor: Int, intensity: Float = 0.85f): Bitmap {
+        val w = src.width
+        val h = src.height
+        val cut = applySmartBorderCutout(src, BackgroundCutoutSettings(mode = CutoutMode.SMART_BORDER, sensitivity = 0.30f, feather = 0.14f))
+        val srcPx = IntArray(w * h)
+        val cutPx = IntArray(w * h)
+        src.getPixels(srcPx, 0, w, 0, 0, w, h)
+        cut.getPixels(cutPx, 0, w, 0, 0, w, h)
+        if (cut !== src) cut.recycle()
+        val tr = Color.red(tintColor)
+        val tg = Color.green(tintColor)
+        val tb = Color.blue(tintColor)
+        val strength = intensity.coerceIn(0.1f, 1f)
+        val radius = (minOf(w, h) / 48).coerceIn(2, 6)
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val orig = srcPx[row + x]
+                val aCenter = (cutPx[row + x] ushr 24) and 0xFF
+                if (aCenter < 180) {
+                    var nearFg = 0
+                    val y0 = (y - radius).coerceAtLeast(0)
+                    val y1 = (y + radius).coerceAtMost(h - 1)
+                    val x0 = (x - radius).coerceAtLeast(0)
+                    val x1 = (x + radius).coerceAtMost(w - 1)
+                    var stepY = y0
+                    while (stepY <= y1 && nearFg == 0) {
+                        var stepX = x0
+                        while (stepX <= x1) {
+                            if (((cutPx[stepY * w + stepX] ushr 24) and 0xFF) >= 180) { nearFg = 1; break }
+                            stepX += 2
+                        }
+                        stepY += 2
+                    }
+                    if (nearFg == 1) {
+                        val blend = 0.72f * strength
+                        val inv = 1f - blend
+                        val r = ((orig ushr 16 and 0xFF) * inv + tr * blend).roundToInt().coerceIn(0, 255)
+                        val g = ((orig ushr 8 and 0xFF) * inv + tg * blend).roundToInt().coerceIn(0, 255)
+                        val b = ((orig and 0xFF) * inv + tb * blend).roundToInt().coerceIn(0, 255)
+                        out[row + x] = (orig and -0x1000000) or (r shl 16) or (g shl 8) or b
+                        continue
+                    }
+                }
+                out[row + x] = orig
+            }
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Real per-pixel / ColorMatrix grading for LUT filters, brighten/darken, vintage sepia, and AI auto-enhance.
+     */
+    fun applyColorGradeFilter(
+        src: Bitmap,
+        rendererKey: String,
+        intensity: Float,
+        tintColor: Int,
+        progress: Float = 0.5f
+    ): Bitmap {
+        val k = intensity.coerceIn(0f, 1f)
+        if (k <= 0.01f) return src
+        val cm = ColorMatrix()
+        var sat = 1f
+        var contrast = 1f
+        var brightness = 0f
+        var rMul = 1f
+        var gMul = 1f
+        var bMul = 1f
+        when (rendererKey) {
+            "lut_noir_bw" -> { sat = 1f - k; contrast = 1f + 0.34f * k }
+            "lut_teal_orange" -> { sat = 1f + 0.14f * k; contrast = 1f + 0.18f * k; rMul = 1f + 0.12f * k; bMul = 1f + 0.08f * k }
+            "lut_damascus_gold" -> { sat = 1f + 0.18f * k; rMul = 1f + 0.22f * k; gMul = 1f + 0.10f * k; bMul = 1f - 0.16f * k; brightness = 0.04f * k }
+            "lut_cyber_emerald" -> { sat = 1f + 0.24f * k; contrast = 1f + 0.20f * k; rMul = 1f - 0.14f * k; gMul = 1f + 0.18f * k; bMul = 1f + 0.12f * k }
+            "lut_vivid" -> { sat = 1f + 0.42f * k; contrast = 1f + 0.18f * k; brightness = 0.03f * k }
+            "lut_vintage_warm", "fx_vintage_sepia_scratch" -> { sat = 1f - 0.55f * k; rMul = 1f + 0.20f * k; gMul = 1f + 0.06f * k; bMul = 1f - 0.24f * k; contrast = 1f - 0.08f * k }
+            "lut_cool_cinema", "fx_ice_crystal" -> { sat = 1f - 0.10f * k; contrast = 1f + 0.22f * k; rMul = 1f - 0.14f * k; gMul = 1f + 0.04f * k; bMul = 1f + 0.22f * k }
+            "lut_pastel" -> { sat = 1f - 0.25f * k; contrast = 1f - 0.14f * k; brightness = 0.10f * k }
+            "dir_brighten" -> { brightness = 0.48f * k * progress.coerceIn(0f, 1f) }
+            "dir_darken" -> { brightness = -0.52f * k * progress.coerceIn(0f, 1f) }
+            "vfx_ai_enhance" -> {
+                val g = analyzeAutoEnhance(src)
+                sat = 1f + (g.saturation - 1f) * k
+                contrast = 1f + (g.contrast - 1f) * k
+                brightness = g.brightness * k
+            }
+            "lut_custom_tint" -> {
+                rMul = 1f + ((Color.red(tintColor) / 128f) - 1f) * 0.25f * k
+                gMul = 1f + ((Color.green(tintColor) / 128f) - 1f) * 0.25f * k
+                bMul = 1f + ((Color.blue(tintColor) / 128f) - 1f) * 0.25f * k
+            }
+            else -> return src
+        }
+        cm.setSaturation(sat.coerceIn(0f, 2.5f))
+        val c = contrast.coerceIn(0.4f, 2.4f)
+        val t = (1f - c) * 128f + brightness * 255f
+        cm.postConcat(
+            ColorMatrix(
+                floatArrayOf(
+                    c * rMul, 0f, 0f, 0f, t,
+                    0f, c * gMul, 0f, 0f, t,
+                    0f, 0f, c * bMul, 0f, t,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val p = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
+        Canvas(out).drawBitmap(src, 0f, 0f, p)
+        return out
     }
 
     private fun quickLuma(px: Int): Float =

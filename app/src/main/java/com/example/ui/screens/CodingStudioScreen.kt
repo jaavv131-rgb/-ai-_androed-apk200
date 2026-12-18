@@ -77,6 +77,7 @@ import com.example.coding.StudioFileOpAction
 import com.example.coding.StudioPendingApproval
 import com.example.coding.StudioProject
 import com.example.coding.StudioTab
+import com.example.ui.components.AnimatedBrandWatermark
 import com.example.ui.components.ApkCloudBuildDialog
 import com.example.ui.components.ExternalAiManagerDialog
 import com.example.ui.components.ExternalConsentDialog
@@ -85,6 +86,7 @@ import com.example.ui.components.StudioDiffViewerDialog
 import com.example.ui.components.StudioFilesAndSnapshotsPane
 import com.example.ui.components.StudioLivePreviewPane
 import com.example.ui.components.StudioProjectsManagerDialog
+import com.example.ui.components.WatermarkVariant
 import com.example.ui.theme.ShamAiBubbleDark
 import com.example.ui.theme.ShamBlue
 import com.example.ui.theme.ShamEmerald
@@ -269,6 +271,17 @@ fun CodingStudioScreen(
             }
         } else {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedBrandWatermark(
+                    variant = WatermarkVariant.CORNER_BADGE,
+                    size = 24.dp,
+                    showLabel = true,
+                    opacity = 0.08f,
+                    playEntrance = false,
+                    testTagName = "coding_workspace_watermark",
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(12.dp)
+                )
                 when (activeTab) {
                     StudioTab.CHAT -> StudioChatPane(
                         project = currentProj,

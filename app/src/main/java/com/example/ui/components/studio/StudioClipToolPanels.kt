@@ -81,13 +81,34 @@ import com.example.video.ColorGradingSettings
 import com.example.video.CutoutMode
 import com.example.video.KeyframeEasing
 import com.example.video.MaskShapeType
+import com.example.video.SlowMoInterpolationMode
 import com.example.video.SpeedCurveEvaluator
 import com.example.video.SpeedCurvePoint
 import com.example.video.SpeedCurvePreset
 import com.example.video.StudioAiTaskState
 import com.example.video.VideoTrackClip
 import com.example.video.VideoTransitionType
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+private fun speedToLogUnit(speed: Float): Float =
+    ((log10(speed.coerceIn(SpeedCurveEvaluator.MIN_SPEED, SpeedCurveEvaluator.MAX_SPEED).toDouble()) + 1.0) / 3.0).toFloat().coerceIn(0f, 1f)
+
+private fun logUnitToSpeed(unit: Float): Float {
+    val raw = 10.0.pow(unit.coerceIn(0f, 1f) * 3.0 - 1.0).toFloat()
+    return when {
+        raw < 1f -> (raw * 20f).roundToInt() / 20f
+        raw < 10f -> (raw * 10f).roundToInt() / 10f
+        else -> raw.roundToInt().toFloat()
+    }.coerceIn(SpeedCurveEvaluator.MIN_SPEED, SpeedCurveEvaluator.MAX_SPEED)
+}
+
+private fun formatSpeedLabel(speed: Float): String = when {
+    speed < 1f -> String.format("%.2fx", speed)
+    speed < 10f -> String.format("%.1fx", speed)
+    else -> String.format("%.0fx", speed)
+}
 
 @Composable
 fun SpeedCurvePanel(
@@ -95,7 +116,8 @@ fun SpeedCurvePanel(
     initialCurveTab: Boolean,
     onSpeedChange: (Float) -> Unit,
     onCurveChange: (SpeedCurvePreset, List<SpeedCurvePoint>) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onSlowMoChange: (SlowMoInterpolationMode) -> Unit = {}
 ) {
     val isEn = LocalStudioEnglish.current
     var showCurve by remember(initialCurveTab) { mutableStateOf(initialCurveTab || clip.speedCurvePreset != SpeedCurvePreset.NONE) }
@@ -107,7 +129,7 @@ fun SpeedCurvePanel(
     Column(Modifier.fillMaxWidth().background(StudioThemeTokens.PanelBg)) {
         StudioPanelHeader(
             title = st("السرعة ومنحنى السرعة", "Speed & Curve"),
-            subtitle = "${String.format("%.1f", clip.effectiveDurationMs / 1000f)}s",
+            subtitle = "${formatSpeedLabel(clip.speed)} • ${String.format("%.1f", clip.effectiveDurationMs / 1000f)}s",
             onClose = onClose
         )
         Column(
@@ -115,23 +137,24 @@ fun SpeedCurvePanel(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !showCurve, onClick = { showCurve = false }, label = { Text(st("عادي", "Normal")) })
+                FilterChip(selected = !showCurve, onClick = { showCurve = false }, label = { Text(st("عادي (0.1x-100x)", "Normal (0.1x-100x)")) })
                 FilterChip(selected = showCurve, onClick = { showCurve = true }, label = { Text(st("منحنى", "Curve")) })
             }
             if (!showCurve) {
                 StudioLabeledSlider(
                     label = st("سرعة التشغيل", "Playback speed"),
-                    valueText = "${String.format("%.2f", clip.speed)}x",
-                    value = clip.speed,
-                    valueRange = 0.25f..4.0f,
-                    onValueChange = onSpeedChange
+                    valueText = formatSpeedLabel(clip.speed),
+                    value = speedToLogUnit(clip.speed),
+                    valueRange = 0f..1f,
+                    onValueChange = { onSpeedChange(logUnitToSpeed(it)) }
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f)) { sp ->
+                    items(listOf(0.1f, 0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 5.0f, 10.0f, 25.0f, 50.0f, 100.0f)) { sp ->
                         FilterChip(
-                            selected = kotlin.math.abs(clip.speed - sp) < 0.04f && clip.speedCurvePreset == SpeedCurvePreset.NONE,
+                            selected = kotlin.math.abs(clip.speed - sp) < (sp * 0.08f).coerceAtLeast(0.03f) && clip.speedCurvePreset == SpeedCurvePreset.NONE,
                             onClick = { onSpeedChange(sp) },
-                            label = { Text("${sp}x") }
+                            label = { Text(formatSpeedLabel(sp)) },
+                            modifier = Modifier.testTag("speed_preset_${sp}")
                         )
                     }
                 }
@@ -147,7 +170,6 @@ fun SpeedCurvePanel(
                     }
                 }
                 if (clip.speedCurvePreset != SpeedCurvePreset.NONE) {
-                    // Interactive-looking velocity curve preview graph
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -156,20 +178,20 @@ fun SpeedCurvePanel(
                             .background(StudioThemeTokens.CanvasBlack)
                             .padding(8.dp)
                     ) {
-                        val baselineY = size.height * (1f - (1f - 0.2f) / 3.8f)
+                        val baselineY = size.height * (1f - speedToLogUnit(1f))
                         drawLine(Color(0xFF334155), Offset(0f, baselineY), Offset(size.width, baselineY), strokeWidth = 1.5f)
                         val path = Path()
                         for (i in 0..40) {
                             val u = i / 40f
                             val sp = SpeedCurveEvaluator.sampleSpeedAt(u, activePoints)
                             val x = u * size.width
-                            val y = size.height * (1f - (sp - 0.2f) / 3.8f)
+                            val y = size.height * (1f - speedToLogUnit(sp))
                             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                         }
                         drawPath(path, StudioThemeTokens.AccentPrimary, style = Stroke(width = 3.5f))
                         activePoints.forEach { pt ->
                             val x = pt.positionNorm * size.width
-                            val y = size.height * (1f - (pt.speed - 0.2f) / 3.8f)
+                            val y = size.height * (1f - speedToLogUnit(pt.speed))
                             drawCircle(Color.White, radius = 6f, center = Offset(x, y))
                             drawCircle(StudioThemeTokens.AccentPrimary, radius = 3.5f, center = Offset(x, y))
                         }
@@ -177,16 +199,27 @@ fun SpeedCurvePanel(
                     activePoints.forEachIndexed { idx, pt ->
                         StudioLabeledSlider(
                             label = "${st("نقطة", "Beat")} ${idx + 1} (${(pt.positionNorm * 100).roundToInt()}%)",
-                            valueText = "${String.format("%.1f", pt.speed)}x",
-                            value = pt.speed,
-                            valueRange = 0.2f..4.0f,
-                            onValueChange = { newSp ->
+                            valueText = formatSpeedLabel(pt.speed),
+                            value = speedToLogUnit(pt.speed),
+                            valueRange = 0f..1f,
+                            onValueChange = { u ->
                                 val next = activePoints.toMutableList()
-                                next[idx] = pt.copy(speed = newSp)
+                                next[idx] = pt.copy(speed = logUnitToSpeed(u))
                                 onCurveChange(SpeedCurvePreset.CUSTOM, next)
                             }
                         )
                     }
+                }
+            }
+            Text(st("تنعيم الحركة البطيئة (Slow-Mo):", "Smooth Slow-Mo:"), style = MaterialTheme.typography.labelSmall, color = ShamSilverMuted)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(SlowMoInterpolationMode.entries) { mode ->
+                    FilterChip(
+                        selected = clip.slowMoMode == mode,
+                        onClick = { onSlowMoChange(mode) },
+                        label = { Text(mode.label(isEn), fontSize = 11.sp) },
+                        modifier = Modifier.testTag("slowmo_mode_${mode.key}")
+                    )
                 }
             }
         }
@@ -388,7 +421,9 @@ fun TransformAndCropPanel(
     onReplaceMedia: () -> Unit,
     onMergeNext: () -> Unit,
     onDuplicate: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onExtractAudio: (() -> Unit)? = null,
+    onMoveClip: ((Int) -> Unit)? = null
 ) {
     val isEn = LocalStudioEnglish.current
     val tf = clip.transform
@@ -411,6 +446,15 @@ fun TransformAndCropPanel(
                 OutlinedButton(onClick = onDuplicate) { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(st("تكرار", "Copy")) }
                 if (!clip.isOverlayPip) {
                     OutlinedButton(onClick = onMergeNext) { Icon(Icons.AutoMirrored.Outlined.MergeType, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(st("دمج التالي", "Merge")) }
+                }
+                if (onExtractAudio != null) {
+                    OutlinedButton(onClick = onExtractAudio, modifier = Modifier.testTag("transform_extract_audio_btn")) {
+                        Text(st("استخراج الصوت", "Extract Audio"))
+                    }
+                }
+                if (!clip.isOverlayPip && onMoveClip != null) {
+                    OutlinedButton(onClick = { onMoveClip(-1) }) { Text(st("← تقديم", "← Earlier")) }
+                    OutlinedButton(onClick = { onMoveClip(1) }) { Text(st("تأخير →", "Later →")) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BlurMaskFilter
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -42,6 +44,25 @@ class VideoTimelineRenderer(context: Context) {
     private val blurBgCache = LruCache<String, Bitmap>(6)
     private val shiftCache = LruCache<String, Pair<Float, Float>>(64)
     private val typefaceCache = HashMap<String, Typeface>()
+    private val camera3d = Camera()
+    private val matrix3d = Matrix()
+    private val blitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var workBitmap: Bitmap? = null
+    private var workCanvas: Canvas? = null
+
+    private fun obtainWorkCanvas(width: Int, height: Int): Pair<Bitmap, Canvas> {
+        val existing = workBitmap
+        if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+            existing.eraseColor(Color.TRANSPARENT)
+            return existing to workCanvas!!
+        }
+        existing?.takeIf { !it.isRecycled }?.recycle()
+        val bmp = Bitmap.createBitmap(width.coerceAtLeast(16), height.coerceAtLeast(16), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        workBitmap = bmp
+        workCanvas = c
+        return bmp to c
+    }
 
     fun renderFrame(
         project: VideoProject,
@@ -67,7 +88,35 @@ class VideoTimelineRenderer(context: Context) {
         val activeIndex = ranges.indexOfFirst { positionMs in it.second }
         val activeClipPair = if (activeIndex >= 0) ranges[activeIndex] else null
 
-        drawCanvasBackground(canvas, width, height, project.canvasBackground, activeClipPair, positionMs)
+        val activeEffects = project.appliedEffects.filter {
+            it.isVisible && it.opacity > 0.01f && positionMs in it.startMs..it.endMs
+        }
+        var frameTransform = EffectFrameTransform()
+        var needsPixelPass = false
+        for (fx in activeEffects) {
+            val fxLocal = positionMs - fx.startMs
+            val fxDur = (fx.endMs - fx.startMs).coerceAtLeast(1L)
+            frameTransform = frameTransform.combine(
+                VideoEffectTransformEngine.computeTransform(fx.rendererKey, fx.tweaks, fx.opacity, fxLocal, fxDur, width, height)
+            )
+            if (VideoEffectTransformEngine.isPixelEffect(fx.rendererKey)) needsPixelPass = true
+        }
+
+        val targetCanvas: Canvas
+        val offscreenBmp: Bitmap?
+        if (needsPixelPass) {
+            val pair = obtainWorkCanvas(width, height)
+            offscreenBmp = pair.first
+            targetCanvas = pair.second
+        } else {
+            offscreenBmp = null
+            targetCanvas = canvas
+        }
+
+        drawCanvasBackground(targetCanvas, width, height, project.canvasBackground, activeClipPair, positionMs)
+
+        targetCanvas.save()
+        VideoEffectTransformEngine.applyTransformToCanvas(targetCanvas, frameTransform, width, height, camera3d, matrix3d)
 
         if (activeIndex >= 0) {
             val (clip, range) = ranges[activeIndex]
@@ -80,7 +129,7 @@ class VideoTimelineRenderer(context: Context) {
                 val prevLocal = (prevRange.last - prevRange.first).coerceAtLeast(0L)
                 val progress = (localMs.toFloat() / transDur.toFloat()).coerceIn(0f, 1f)
                 renderTransitionPair(
-                    canvas = canvas,
+                    canvas = targetCanvas,
                     width = width,
                     height = height,
                     outgoing = prevClip,
@@ -91,7 +140,7 @@ class VideoTimelineRenderer(context: Context) {
                     progress = progress
                 )
             } else {
-                drawClip(canvas, width, height, clip, localMs, alphaOverride = 1f)
+                drawClip(targetCanvas, width, height, clip, localMs, alphaOverride = 1f)
             }
         }
 
@@ -107,45 +156,60 @@ class VideoTimelineRenderer(context: Context) {
                 val cy = height * (pip.pipY + kf.offsetY)
                 val srcBmp = loadClipFrame(pip, localMs, targetW, targetH)
                 val combinedAlpha = (kf.opacity * pip.opacity).coerceIn(0f, 1f)
-                val rect = RectF(-targetW / 2f, -targetH / 2f, targetW / 2f, targetH / 2f)
+                val rect = computeFitRect(srcBmp.width, srcBmp.height, targetW, targetH, pip.transform.fitMode)
                 val paint = buildGradingPaint(pip.colorGrading, (combinedAlpha * 255).roundToInt(), pip.blendMode)
                 val hasMask = pip.mask.shape != MaskShapeType.NONE
                 val flipX = if (pip.transform.flipHorizontal) -1f else 1f
                 val flipY = if (pip.transform.flipVertical) -1f else 1f
 
                 val layerSave = if (hasMask || pip.blendMode != "normal") {
-                    canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+                    targetCanvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
                 } else -1
 
-                canvas.save()
-                canvas.translate(cx, cy)
-                canvas.rotate(kf.rotationDeg + pip.transform.rotationDeg)
-                canvas.scale(flipX * pip.transform.cropZoom.coerceIn(0.5f, 3f), flipY * pip.transform.cropZoom.coerceIn(0.5f, 3f))
-                canvas.drawBitmap(srcBmp, null, rect, paint)
+                targetCanvas.save()
+                targetCanvas.translate(cx, cy)
+                targetCanvas.rotate(kf.rotationDeg + pip.transform.rotationDeg)
+                targetCanvas.scale(flipX * pip.transform.cropZoom.coerceIn(0.5f, 3f), flipY * pip.transform.cropZoom.coerceIn(0.5f, 3f))
+                targetCanvas.drawBitmap(srcBmp, null, rect, paint)
                 if (!hasMask && !pip.chromaKey.enabled && pip.cutout.mode == CutoutMode.NONE) {
                     val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
                         strokeWidth = (width * 0.005f).coerceAtLeast(2f)
                         color = Color.argb(180, 16, 185, 129)
                     }
-                    canvas.drawRoundRect(rect, 12f, 12f, border)
+                    targetCanvas.drawRoundRect(rect, 12f, 12f, border)
                 }
-                canvas.restore()
+                targetCanvas.restore()
 
                 if (hasMask) {
-                    applyMaskToLayer(canvas, pip.mask, cx - targetW / 2f, cy - targetH / 2f, targetW.toFloat(), targetH.toFloat())
+                    applyMaskToLayer(targetCanvas, pip.mask, cx - targetW / 2f, cy - targetH / 2f, targetW.toFloat(), targetH.toFloat())
                 }
-                if (layerSave >= 0) canvas.restoreToCount(layerSave)
+                if (layerSave >= 0) targetCanvas.restoreToCount(layerSave)
             }
         }
 
-        // Active Applied Effects Layers (respect visibility & opacity)
-        project.appliedEffects.forEach { fx ->
-            if (fx.isVisible && fx.opacity > 0.01f && positionMs in fx.startMs..fx.endMs) {
-                val fxLocal = positionMs - fx.startMs
-                val fxDur = (fx.endMs - fx.startMs).coerceAtLeast(1L)
-                drawEffectLayer(canvas, width, height, fx, fxLocal, fxDur)
+        targetCanvas.restore()
+
+        if (offscreenBmp != null) {
+            var current: Bitmap = offscreenBmp
+            for (fx in activeEffects) {
+                if (VideoEffectTransformEngine.isPixelEffect(fx.rendererKey)) {
+                    val fxLocal = positionMs - fx.startMs
+                    val fxDur = (fx.endMs - fx.startMs).coerceAtLeast(1L)
+                    val next = VideoEffectTransformEngine.applyPixelEffect(current, fx.rendererKey, fx.tweaks, fx.opacity, fxLocal, fxDur)
+                    if (current !== offscreenBmp && next !== current && !current.isRecycled) current.recycle()
+                    current = next
+                }
             }
+            canvas.drawBitmap(current, 0f, 0f, blitPaint)
+            if (current !== offscreenBmp && !current.isRecycled) current.recycle()
+        }
+
+        // Active Applied Effects Procedural / Overlay Layers (respect visibility, opacity & reversed)
+        activeEffects.forEach { fx ->
+            val fxLocal = positionMs - fx.startMs
+            val fxDur = (fx.endMs - fx.startMs).coerceAtLeast(1L)
+            drawEffectLayer(canvas, width, height, fx, fxLocal, fxDur)
         }
 
         // Stickers Track (supports keyframes & opacity)
@@ -331,6 +395,115 @@ class VideoTimelineRenderer(context: Context) {
                 drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f - progress)
                 drawClip(canvas, width, height, incoming, incomingLocalMs, progress)
                 VideoProceduralEffects.draw(canvas, width, height, "fx_smoke_mist", sin(PI * progress).toFloat(), progress * 2f, progress, 190, 210, 225, 0f, 77)
+            }
+            VideoTransitionType.SLIDE_UP -> {
+                canvas.save(); canvas.translate(0f, -height * progress); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+                canvas.save(); canvas.translate(0f, height * (1f - progress)); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.SLIDE_DOWN -> {
+                canvas.save(); canvas.translate(0f, height * progress); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+                canvas.save(); canvas.translate(0f, -height * (1f - progress)); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.WIPE_LEFT -> {
+                drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f)
+                canvas.save(); canvas.clipRect(width * (1f - progress), 0f, width.toFloat(), height.toFloat()); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.WIPE_UP -> {
+                drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f)
+                canvas.save(); canvas.clipRect(0f, height * (1f - progress), width.toFloat(), height.toFloat()); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.WIPE_DOWN -> {
+                drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f)
+                canvas.save(); canvas.clipRect(0f, 0f, width.toFloat(), height * progress); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.SPIN_CCW -> {
+                val activeClip = if (progress < 0.5f) outgoing else incoming
+                val activeLocal = if (progress < 0.5f) outgoingLocalMs else incomingLocalMs
+                val angle = if (progress < 0.5f) -progress * 360f else (1f - progress) * 360f
+                val sc = 0.7f + 0.3f * abs(1f - progress * 2f)
+                canvas.save()
+                canvas.translate(width / 2f, height / 2f); canvas.rotate(angle); canvas.scale(sc, sc); canvas.translate(-width / 2f, -height / 2f)
+                drawClip(canvas, width, height, activeClip, activeLocal, 1f)
+                canvas.restore()
+            }
+            VideoTransitionType.FLIP_3D_VERTICAL -> {
+                val activeClip = if (progress < 0.5f) outgoing else incoming
+                val activeLocal = if (progress < 0.5f) outgoingLocalMs else incomingLocalMs
+                val angle = if (progress < 0.5f) progress * 180f else (progress - 1f) * 180f
+                canvas.save()
+                VideoEffectTransformEngine.applyTransformToCanvas(canvas, EffectFrameTransform(rotX = angle), width, height, camera3d, matrix3d)
+                drawClip(canvas, width, height, activeClip, activeLocal, 1f)
+                canvas.restore()
+            }
+            VideoTransitionType.MASK_CIRCLE_OUT -> {
+                drawClip(canvas, width, height, incoming, incomingLocalMs, 1f)
+                val maxR = maxOf(width, height) * 0.85f
+                val clipPath = Path().apply { addCircle(width / 2f, height / 2f, maxR * (1f - progress), Path.Direction.CW) }
+                canvas.save(); canvas.clipPath(clipPath); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.SPLIT_HORIZONTAL -> {
+                drawClip(canvas, width, height, incoming, incomingLocalMs, 1f)
+                val half = width * 0.5f
+                canvas.save(); canvas.translate(-half * progress, 0f); canvas.clipRect(0f, 0f, half, height.toFloat()); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+                canvas.save(); canvas.translate(half * progress, 0f); canvas.clipRect(half, 0f, width.toFloat(), height.toFloat()); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.SPLIT_VERTICAL -> {
+                drawClip(canvas, width, height, incoming, incomingLocalMs, 1f)
+                val half = height * 0.5f
+                canvas.save(); canvas.translate(0f, -half * progress); canvas.clipRect(0f, 0f, width.toFloat(), half); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+                canvas.save(); canvas.translate(0f, half * progress); canvas.clipRect(0f, half, width.toFloat(), height.toFloat()); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.MERGE_HORIZONTAL -> {
+                drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f)
+                val half = width * 0.5f
+                val offset = half * (1f - progress)
+                canvas.save(); canvas.translate(-offset, 0f); canvas.clipRect(0f, 0f, half, height.toFloat()); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+                canvas.save(); canvas.translate(offset, 0f); canvas.clipRect(half, 0f, width.toFloat(), height.toFloat()); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+            }
+            VideoTransitionType.WHIP_PAN_LEFT, VideoTransitionType.WHIP_PAN_RIGHT,
+            VideoTransitionType.WHIP_PAN_UP, VideoTransitionType.WHIP_PAN_DOWN -> {
+                val ease = if (progress < 0.5f) 4f * progress * progress * progress else 1f - (-2f * progress + 2f) * (-2f * progress + 2f) * (-2f * progress + 2f) / 2f
+                val (dxOut, dyOut) = when (type) {
+                    VideoTransitionType.WHIP_PAN_LEFT -> -width * ease to 0f
+                    VideoTransitionType.WHIP_PAN_RIGHT -> width * ease to 0f
+                    VideoTransitionType.WHIP_PAN_UP -> 0f to -height * ease
+                    else -> 0f to height * ease
+                }
+                val (dxIn, dyIn) = when (type) {
+                    VideoTransitionType.WHIP_PAN_LEFT -> width * (1f - ease) to 0f
+                    VideoTransitionType.WHIP_PAN_RIGHT -> -width * (1f - ease) to 0f
+                    VideoTransitionType.WHIP_PAN_UP -> 0f to height * (1f - ease)
+                    else -> 0f to -height * (1f - ease)
+                }
+                canvas.save(); canvas.translate(dxOut, dyOut); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f); canvas.restore()
+                canvas.save(); canvas.translate(dxIn, dyIn); drawClip(canvas, width, height, incoming, incomingLocalMs, 1f); canvas.restore()
+                val streak = (sin(PI * progress) * 75).roundToInt().coerceIn(0, 100)
+                canvas.drawColor(Color.argb(streak, 235, 245, 255))
+            }
+            VideoTransitionType.SPEED_RAMP_FAST -> {
+                val fast = (progress * progress * progress).coerceIn(0f, 1f)
+                val outSc = 1f + fast * 0.9f
+                val inSc = 0.5f + 0.5f * fast
+                canvas.save(); canvas.scale(outSc, outSc, width / 2f, height / 2f); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f - fast); canvas.restore()
+                canvas.save(); canvas.scale(inSc, inSc, width / 2f, height / 2f); drawClip(canvas, width, height, incoming, incomingLocalMs, fast); canvas.restore()
+            }
+            VideoTransitionType.SPEED_RAMP_SLOW -> {
+                val slow = sin(progress * PI * 0.5).toFloat().coerceIn(0f, 1f)
+                val outSc = 1f + slow * 0.14f
+                val inSc = 1.12f - 0.12f * slow
+                canvas.save(); canvas.scale(outSc, outSc, width / 2f, height / 2f); drawClip(canvas, width, height, outgoing, outgoingLocalMs, 1f - slow); canvas.restore()
+                canvas.save(); canvas.scale(inSc, inSc, width / 2f, height / 2f); drawClip(canvas, width, height, incoming, incomingLocalMs, slow); canvas.restore()
+            }
+            VideoTransitionType.GLITCH_FLASH -> {
+                val clipRef = if (progress < 0.5f) outgoing else incoming
+                val localRef = if (progress < 0.5f) outgoingLocalMs else incomingLocalMs
+                drawClip(canvas, width, height, clipRef, localRef, 1f)
+                val flash = (sin(PI * progress) * 210).roundToInt().coerceIn(0, 230)
+                canvas.drawColor(Color.argb(flash, 255, 255, 255))
+                val p1 = Paint().apply { color = Color.argb((flash * 0.7f).roundToInt(), 0, 240, 255) }
+                canvas.drawRect(0f, height * 0.25f, width.toFloat(), height * 0.32f, p1)
+                p1.color = Color.argb((flash * 0.7f).roundToInt(), 255, 45, 115)
+                canvas.drawRect(0f, height * 0.62f, width.toFloat(), height * 0.69f, p1)
             }
         }
     }
@@ -590,7 +763,7 @@ class VideoTimelineRenderer(context: Context) {
         durationMs: Long
     ) {
         val intensity = (fx.tweaks.intensity * fx.opacity).coerceIn(0.05f, 1f)
-        val timeSec = (localMs / 1000f) * fx.tweaks.speed
+        val (sweepRatio, timeSec, effDirDeg) = VideoEffectTransformEngine.effectiveTiming(fx.tweaks, localMs, durationMs)
         val tintColor = fx.tweaks.tintColorHex.toInt()
         val tintR = Color.red(tintColor)
         val tintG = Color.green(tintColor)
@@ -639,12 +812,12 @@ class VideoTimelineRenderer(context: Context) {
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), haloPaint)
             }
             "lut_teal_orange", "lut_damascus_gold", "lut_noir_bw", "lut_cyber_emerald",
-            "lut_vivid", "lut_vintage_warm", "lut_cool_cinema", "lut_pastel", "lut_custom_tint" -> {
-                val lutColor = when (fx.rendererKey) {
-                    "lut_noir_bw" -> Color.argb((intensity * 80).roundToInt(), 180, 180, 190)
-                    else -> Color.argb((intensity * 55).roundToInt(), tintR, tintG, tintB)
-                }
-                canvas.drawColor(lutColor)
+            "lut_vivid", "lut_vintage_warm", "lut_cool_cinema", "lut_pastel", "lut_custom_tint",
+            "lut_1998_film", "lut_tokyo_night", "lut_golden_hour", "lut_matte_fade",
+            "lut_forest_mood", "lut_rose_dream", "lut_bleach_bypass", "lut_desert_sand",
+            "lut_infrared_false", "lut_sepia_classic", "lut_cross_process", "lut_midnight_blue",
+            "lut_autumn_amber", "lut_black_gold" -> {
+                // Real ColorMatrix pixel grading already ran in VideoEffectTransformEngine.applyPixelEffect.
             }
             "custom_image_overlay" -> {
                 if (fx.customAssetPath.isNotBlank() && File(fx.customAssetPath).exists()) {
@@ -659,8 +832,8 @@ class VideoTimelineRenderer(context: Context) {
                     }
                 }
             }
-            "leak_sunset", "leak_prism", "leak_neon" -> {
-                val rad = fx.tweaks.directionDeg * PI.toFloat() / 180f
+            "leak_sunset" -> {
+                val rad = effDirDeg * PI.toFloat() / 180f
                 val cx = width * (0.5f + 0.45f * cos(rad + timeSec * 0.4f))
                 val cy = height * (0.5f + 0.45f * sin(rad + timeSec * 0.4f))
                 val leakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -672,6 +845,43 @@ class VideoTimelineRenderer(context: Context) {
                     )
                 }
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), leakPaint)
+            }
+            "leak_prism" -> {
+                val rad = effDirDeg * PI.toFloat() / 180f
+                val a = (intensity * 145).roundToInt()
+                val shift = sin(timeSec * 0.9f) * width * 0.14f
+                val prismPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        shift, 0f, width * cos(rad).coerceAtLeast(0.35f) + shift, height.toFloat(),
+                        intArrayOf(
+                            Color.TRANSPARENT,
+                            Color.argb(a, 239, 68, 68),
+                            Color.argb(a, 250, 204, 21),
+                            Color.argb(a, 34, 211, 238),
+                            Color.argb(a, 168, 85, 247),
+                            Color.TRANSPARENT
+                        ),
+                        null, Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), prismPaint)
+            }
+            "leak_neon" -> {
+                val rad = effDirDeg * PI.toFloat() / 180f
+                val sweep = ((timeSec * 0.7f) % 1.4f) - 0.2f
+                val cx = width * sweep
+                val beamW = width * 0.22f
+                val dx = cos(rad) * beamW
+                val dy = sin(rad) * height * 0.45f
+                val neonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        cx - dx, 0f, cx + dx, height.toFloat() + dy,
+                        intArrayOf(Color.TRANSPARENT, Color.argb((intensity * 215).roundToInt(), tintR, tintG, tintB), Color.argb((intensity * 190).roundToInt(), 255, 255, 255), Color.argb((intensity * 215).roundToInt(), tintR, tintG, tintB), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.35f, 0.5f, 0.65f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), neonPaint)
             }
             "particles_sparks", "particles_snow", "particles_bokeh" -> {
                 val count = if (fx.rendererKey == "particles_bokeh") 14 else 28
@@ -746,7 +956,6 @@ class VideoTimelineRenderer(context: Context) {
                 canvas.drawText("REC", margin + 34f, margin + 28f, recTxt)
             }
             else -> {
-                val sweepRatio = (localMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 VideoProceduralEffects.draw(
                     canvas = canvas,
                     width = width,
@@ -758,7 +967,7 @@ class VideoTimelineRenderer(context: Context) {
                     tintR = tintR,
                     tintG = tintG,
                     tintB = tintB,
-                    directionDeg = fx.tweaks.directionDeg,
+                    directionDeg = effDirDeg,
                     seed = fx.presetId.hashCode()
                 )
             }
@@ -774,7 +983,9 @@ class VideoTimelineRenderer(context: Context) {
     ) {
         val elapsed = (positionMs - item.startMs).coerceAtLeast(0L)
         val total = (item.endMs - item.startMs).coerceAtLeast(1L)
-        val enterP = (elapsed / 450f).coerceIn(0f, 1f)
+        val speedMul = item.animSpeed.coerceIn(0.25f, 3.0f)
+        val animElapsed = (elapsed * speedMul).toLong()
+        val enterP = (animElapsed / 450f).coerceIn(0f, 1f)
 
         var displayStr = item.text
         var alphaFactor = 1f
@@ -851,6 +1062,31 @@ class VideoTimelineRenderer(context: Context) {
                 letterSpacingExtra = 0.12f * enterP
                 scaleFactor = 0.94f + 0.06f * (elapsed / total.toFloat()).coerceIn(0f, 1f)
             }
+            TextAnimationStyle.FADE_IN_OUT -> {
+                val exitP = ((elapsed - (total - 450L).coerceAtLeast(0L)) / 450f).coerceIn(0f, 1f)
+                alphaFactor = (enterP * (1f - exitP)).coerceIn(0f, 1f)
+            }
+            TextAnimationStyle.GLOW_SHADOW -> {
+                alphaFactor = enterP
+                shadowColor = Color.argb(235, 255, 215, 110)
+                scaleFactor = 0.95f + 0.05f * enterP
+            }
+            TextAnimationStyle.WAVE_FLOAT -> {
+                alphaFactor = enterP
+                dyPx = sin(elapsed / 260f) * height * 0.022f
+                rotDeg = cos(elapsed / 340f) * 2.5f
+            }
+            TextAnimationStyle.GLITCH_TEXT -> {
+                alphaFactor = if ((elapsed / 90L) % 11L == 0L) 0.72f else 1f
+                dxPx = if ((elapsed / 80L) % 5L == 0L) width * 0.008f else 0f
+            }
+            TextAnimationStyle.CINEMATIC_TITLE -> {
+                val exitP = ((elapsed - total * 0.82f) / (total * 0.18f)).coerceIn(0f, 1f)
+                alphaFactor = (enterP * (1f - exitP)).coerceIn(0f, 1f)
+                letterSpacingExtra = 0.18f * enterP
+                scaleFactor = 0.92f + 0.08f * (elapsed / total.toFloat()).coerceIn(0f, 1f)
+                shadowColor = Color.argb(200, 0, 0, 0)
+            }
         }
 
         val kf = KeyframeInterpolator.evaluate(item.keyframes, elapsed)
@@ -868,7 +1104,10 @@ class VideoTimelineRenderer(context: Context) {
             typeface = resolvedTypeface
             if (totalLetterSpacing != 0f) letterSpacing = totalLetterSpacing
             if (item.animation == TextAnimationStyle.THREE_D_EXTRUDE) {
-                setShadowLayer(4f, 4f * scaleDensity, 5f * scaleDensity, shadowColor ?: Color.BLACK)
+                val sc = if (item.shadowRadius > 0.5f) item.shadowColorHex.toInt() else (shadowColor ?: Color.BLACK)
+                setShadowLayer(item.shadowRadius.coerceAtLeast(4f), 4f * scaleDensity, 5f * scaleDensity, sc)
+            } else if (item.shadowRadius > 0.5f) {
+                setShadowLayer((item.shadowRadius * scaleDensity).coerceIn(1f, 36f), 0f, 2f * scaleDensity, item.shadowColorHex.toInt())
             } else if (shadowColor != null) {
                 setShadowLayer(12f, 0f, 0f, shadowColor)
             }
@@ -906,6 +1145,31 @@ class VideoTimelineRenderer(context: Context) {
         }
 
         canvas.translate(-maxBoxWidth / 2f, -layout.height / 2f)
+        if (item.animation == TextAnimationStyle.THREE_D_EXTRUDE) {
+            val depthPaint = TextPaint(textPaint).apply {
+                clearShadowLayer()
+                color = Color.argb((combinedAlpha * 210).roundToInt().coerceIn(0, 255), 15, 23, 42)
+            }
+            val depthLayout = StaticLayout.Builder.obtain(displayStr, 0, displayStr.length, depthPaint, maxBoxWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .build()
+            for (step in 5 downTo 1) {
+                canvas.save()
+                canvas.translate(step * 1.4f * scaleDensity, step * 1.7f * scaleDensity)
+                depthLayout.draw(canvas)
+                canvas.restore()
+            }
+        } else if (item.animation == TextAnimationStyle.GLITCH_TEXT) {
+            val shift = (3.5f * scaleDensity) * (if ((elapsed / 70L) % 2L == 0L) 1f else -1f)
+            val cyanPaint = TextPaint(textPaint).apply { color = Color.argb((combinedAlpha * 175).roundToInt(), 0, 240, 255); clearShadowLayer() }
+            val pinkPaint = TextPaint(textPaint).apply { color = Color.argb((combinedAlpha * 175).roundToInt(), 255, 45, 115); clearShadowLayer() }
+            canvas.save(); canvas.translate(shift, 0f)
+            StaticLayout.Builder.obtain(displayStr, 0, displayStr.length, cyanPaint, maxBoxWidth).setAlignment(Layout.Alignment.ALIGN_CENTER).build().draw(canvas)
+            canvas.restore()
+            canvas.save(); canvas.translate(-shift, 0f)
+            StaticLayout.Builder.obtain(displayStr, 0, displayStr.length, pinkPaint, maxBoxWidth).setAlignment(Layout.Alignment.ALIGN_CENTER).build().draw(canvas)
+            canvas.restore()
+        }
         if (item.strokeWidth > 0.2f) {
             val strokePaint = TextPaint(textPaint).apply {
                 style = Paint.Style.STROKE
@@ -921,29 +1185,21 @@ class VideoTimelineRenderer(context: Context) {
                 .draw(canvas)
         }
         layout.draw(canvas)
+        if (item.animation == TextAnimationStyle.CINEMATIC_TITLE) {
+            val lineW = actualWidth * enterP
+            val lineY = layout.height + 6f * scaleDensity
+            val midX = maxBoxWidth * 0.5f
+            val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb((combinedAlpha * 210).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                strokeWidth = (2f * scaleDensity).coerceAtLeast(1.5f)
+            }
+            canvas.drawLine(midX - lineW * 0.5f, lineY, midX + lineW * 0.5f, lineY, rulePaint)
+        }
         canvas.restore()
     }
 
     private fun resolveTypeface(fontKey: String, isBold: Boolean): Typeface {
-        val cacheKey = "${fontKey}_$isBold"
-        typefaceCache[cacheKey]?.let { return it }
-        val style = if (isBold) Typeface.BOLD else Typeface.NORMAL
-        val base = when {
-            fontKey.startsWith("custom:") -> {
-                val path = fontKey.removePrefix("custom:")
-                runCatching {
-                    val f = File(path)
-                    if (f.exists()) Typeface.createFromFile(f) else null
-                }.getOrNull()
-            }
-            else -> {
-                val opt = ArabicFontOption.entries.firstOrNull { it.key.equals(fontKey, ignoreCase = true) }
-                opt?.let { runCatching { ResourcesCompat.getFont(appContext, it.fontResId) }.getOrNull() }
-            }
-        } ?: Typeface.DEFAULT
-        val styled = runCatching { Typeface.create(base, style) }.getOrDefault(base)
-        typefaceCache[cacheKey] = styled
-        return styled
+        return com.example.ui.theme.StudioFontCatalog.resolveAndroidTypeface(appContext, fontKey, isBold)
     }
 
     fun extractRawClipFrame(
@@ -979,7 +1235,7 @@ class VideoTimelineRenderer(context: Context) {
             return createGradientCardBitmap(clip, w, h)
         }
 
-        val rawSpan = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(300L)
+        val rawSpan = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(100L)
         val mappedOffset = SpeedCurveEvaluator.mapTimelineToSourceOffsetMs(
             localTimelineMs = localTimelineMs,
             rawSpanMs = rawSpan,
@@ -993,7 +1249,33 @@ class VideoTimelineRenderer(context: Context) {
             (clip.trimStartMs + mappedOffset).coerceIn(clip.trimStartMs, clip.trimEndMs)
         }.coerceIn(0L, clip.sourceDurationMs.coerceAtLeast(500L))
 
-        val quantizedMs = (sourceTimeMs / 66L) * 66L
+        val instSpeed = SpeedCurveEvaluator.instantaneousSpeed(
+            mappedOffset, rawSpan, clip.speed, clip.speedCurvePreset, clip.speedCurvePoints
+        )
+        val stepMs = 66L
+        val quantizedMs = (sourceTimeMs / stepMs) * stepMs
+        val frac = ((sourceTimeMs - quantizedMs).toFloat() / stepMs.toFloat()).coerceIn(0f, 1f)
+
+        if (clip.slowMoMode != SlowMoInterpolationMode.NONE && instSpeed < 0.98f && frac in 0.08f..0.92f) {
+            val nextMs = (quantizedMs + stepMs).coerceAtMost(clip.sourceDurationMs.coerceAtLeast(500L))
+            val fracBucket = (frac * 10f).roundToInt()
+            val interpKey = "${clip.sourceUri}_${quantizedMs}_${nextMs}_${fracBucket}_${clip.slowMoMode.key}_${w}x$h"
+            videoFrameCache.get(interpKey)?.takeIf { !it.isRecycled }?.let { return it }
+
+            val keyA = "${clip.sourceUri}_${quantizedMs}_${w}x$h"
+            val keyB = "${clip.sourceUri}_${nextMs}_${w}x$h"
+            val frameA = videoFrameCache.get(keyA)?.takeIf { !it.isRecycled }
+                ?: extractVideoFrame(clip.sourceUri, quantizedMs, w, h)?.also { videoFrameCache.put(keyA, it) }
+            val frameB = videoFrameCache.get(keyB)?.takeIf { !it.isRecycled }
+                ?: extractVideoFrame(clip.sourceUri, nextMs, w, h)?.also { videoFrameCache.put(keyB, it) }
+            if (frameA != null && frameB != null) {
+                val blended = VideoSlowMoInterpolator.interpolate(frameA, frameB, frac, clip.slowMoMode)
+                videoFrameCache.put(interpKey, blended)
+                return blended
+            }
+            if (frameA != null) return frameA
+        }
+
         val vKey = "${clip.sourceUri}_${quantizedMs}_${w}x$h"
         videoFrameCache.get(vKey)?.takeIf { !it.isRecycled }?.let { return it }
 
@@ -1062,7 +1344,7 @@ class VideoTimelineRenderer(context: Context) {
         } else {
             BitmapFactory.decodeFile(pathOrUri, decOpts)
         } ?: return@runCatching null
-        Bitmap.createScaledBitmap(raw, targetW.coerceAtLeast(16), targetH.coerceAtLeast(16), true)
+        scaleProportionally(raw, targetW, targetH)
     }.getOrNull()
 
     private fun extractVideoFrame(pathOrUri: String, timeMs: Long, targetW: Int, targetH: Int): Bitmap? = runCatching {
@@ -1076,11 +1358,24 @@ class VideoTimelineRenderer(context: Context) {
             val raw = retriever.getFrameAtTime(timeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.frameAtTime
                 ?: return@runCatching null
-            Bitmap.createScaledBitmap(raw, targetW.coerceAtLeast(16), targetH.coerceAtLeast(16), true)
+            scaleProportionally(raw, targetW, targetH)
         } finally {
             runCatching { retriever.release() }
         }
     }.getOrNull()
+
+    private fun scaleProportionally(raw: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val rw = raw.width.coerceAtLeast(1)
+        val rh = raw.height.coerceAtLeast(1)
+        val maxSide = maxOf(targetW, targetH).coerceAtLeast(16)
+        val scale = minOf(maxSide.toFloat() / rw.toFloat(), maxSide.toFloat() / rh.toFloat(), 1f)
+        if (scale >= 0.99f) return raw
+        val outW = (rw * scale).roundToInt().coerceAtLeast(16)
+        val outH = (rh * scale).roundToInt().coerceAtLeast(16)
+        val scaled = Bitmap.createScaledBitmap(raw, outW, outH, true)
+        if (scaled !== raw && !raw.isRecycled) raw.recycle()
+        return scaled
+    }
 
     private fun createGradientCardBitmap(clip: VideoTrackClip, width: Int, height: Int): Bitmap {
         val bmp = Bitmap.createBitmap(width.coerceAtLeast(16), height.coerceAtLeast(16), Bitmap.Config.ARGB_8888)

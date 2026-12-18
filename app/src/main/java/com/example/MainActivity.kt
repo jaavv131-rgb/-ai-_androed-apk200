@@ -13,6 +13,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -28,10 +33,15 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -46,16 +56,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -69,13 +83,17 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.remote.LoginApprovalStatus
+import com.example.data.remote.LoginApprovalUiState
 import com.example.di.ShamContainer
 import com.example.security.configureAppCheck
 import com.example.service.ShamNotificationHelper
 import com.example.service.ShamSyncWorker
+import com.example.sync.OfflineSyncManager
 import com.example.ui.components.ShamBackgroundScaffoldSurface
 import com.example.ui.components.ShamIntroSplashOverlay
 import com.example.ui.components.ShamUnifiedIcon
+import com.example.ui.components.acquireGoogleIdToken
 import com.example.ui.components.attemptAutoSignIn
 import com.example.ui.components.signOutGoogle
 import com.example.ui.screens.AccountInfoScreen
@@ -89,8 +107,10 @@ import com.example.ui.screens.FilesManagerScreen
 import com.example.ui.screens.FontsAppearanceScreen
 import com.example.ui.screens.HomeAndChatScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.LoginApprovalGateScreen
 import com.example.ui.screens.MediaStudioScreen
 import com.example.ui.screens.MerchantModeScreen
+import com.example.ui.screens.OtherUserProfileScreen
 import com.example.ui.screens.PhoneControlScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsAndSupportScreen
@@ -98,16 +118,22 @@ import com.example.ui.screens.ShamChatScreen
 import com.example.ui.screens.ShamCommandScreen
 import com.example.ui.screens.ShamMapsScreen
 import com.example.ui.screens.ShamReportDialog
+import com.example.ui.screens.ShamSmartStorageScreen
 import com.example.ui.screens.ShamVisionScreen
+import com.example.ui.screens.SocialFeedScreen
 import com.example.ui.screens.SocialHubScreen
 import com.example.ui.screens.SupportAndReportsScreen
 import com.example.ui.screens.VideoEditorScreen
 import com.example.ui.screens.VoiceAssistantScreen
+import com.example.ui.screens.WebsiteLinkScreen
 import com.example.ui.theme.ShamAITheme
 import com.example.ui.theme.ShamEmerald
 import com.example.ui.theme.ShamEmeraldBright
+import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
 import com.example.ui.theme.ShamSurfaceDark
+import com.example.ui.theme.ShamWarning
+import com.example.video.VideoExportState
 import com.example.viewmodel.AccountManagementViewModel
 import com.example.viewmodel.AdminPanelViewModel
 import com.example.viewmodel.CodingStudioViewModel
@@ -115,12 +141,15 @@ import com.example.viewmodel.MainAppViewModel
 import com.example.viewmodel.ShamAuthViewModel
 import com.example.viewmodel.ShamCommunityViewModel
 import com.example.viewmodel.ShamMapsViewModel
+import com.example.viewmodel.SmartStorageViewModel
+import com.example.viewmodel.SocialFeedViewModel
 import com.example.viewmodel.ToolsWorkspaceViewModel
 import com.example.viewmodel.VideoEditorViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 object ShamRoutes {
     const val HOME = "home"
@@ -149,6 +178,11 @@ object ShamRoutes {
     const val ADMIN_PANEL = "admin_panel"
     const val SUPPORT_CENTER = "support_center"
     const val REPORTS = "reports"
+    const val SMART_STORAGE = "smart_storage"
+    const val SOCIAL_FEED = "social_feed"
+    const val WEBSITE_LINK = "website_link"
+    const val USER_PROFILE = "user_profile/{uid}"
+    fun userProfile(uid: String): String = "user_profile/$uid"
 }
 
 private data class BottomNavDest(
@@ -173,8 +207,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val scope = rememberCoroutineScope()
+            val credentialManager = remember { CredentialManager.create(this@MainActivity) }
             var currentUserId by remember { mutableStateOf(Firebase.auth.currentUser?.uid) }
             var showColdLaunchSplash by rememberSaveable { mutableStateOf(true) }
+            var approvalRetryNonce by remember { mutableIntStateOf(0) }
+            var isGateSigningIn by remember { mutableStateOf(false) }
+            var gateAuthError by remember { mutableStateOf<String?>(null) }
             val incomingIntent by latestIntentFlow.collectAsStateWithLifecycle()
 
             val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -190,20 +228,28 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
-                val cm = CredentialManager.create(this@MainActivity)
                 attemptAutoSignIn(
                     context = this@MainActivity,
-                    credentialManager = cm,
+                    credentialManager = credentialManager,
                     onAuthSuccess = { currentUserId = Firebase.auth.currentUser?.uid },
-                    onUnauthenticated = { /* Guest mode stays active locally without blocking */ },
+                    onUnauthenticated = { /* Remains on fail-closed Google login gate */ },
                     scope = scope
                 )
             }
 
-            LaunchedEffect(currentUserId) {
-                if (currentUserId != null) {
+            val approvalState by remember(currentUserId, approvalRetryNonce) {
+                container.loginApprovalRepository.observeMyApprovalState(currentUserId)
+            }.collectAsStateWithLifecycle(
+                initialValue = if (currentUserId == null) LoginApprovalUiState.SignedOut else LoginApprovalUiState.Loading
+            )
+            val isApproved = currentUserId != null && approvalState is LoginApprovalUiState.Approved
+
+            LaunchedEffect(currentUserId, isApproved) {
+                if (isApproved) {
+                    runCatching { container.shamContactsRepository.ensureProfileAndDirectoryBootstrapped() }
                     ShamSyncWorker.schedulePeriodicSync(applicationContext)
                     ShamNotificationHelper.scheduleBackgroundSync(applicationContext)
+                    runCatching { container.offlineSyncManager.drainQueue() }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         ContextCompat.checkSelfPermission(
                             this@MainActivity,
@@ -213,12 +259,78 @@ class MainActivity : ComponentActivity() {
                         notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 } else {
-                    container.settingsStore.clearDeviceSessionEpoch()
+                    if (currentUserId == null) {
+                        container.settingsStore.clearDeviceSessionEpoch()
+                    }
+                    // Immediately cancel all feature ViewModel scopes & Firestore listeners when unapproved or revoked
+                    viewModelStore.clear()
                 }
             }
 
-            val sessionKey = currentUserId ?: "guest"
-            key(sessionKey) {
+            if (!isApproved) {
+                val firebaseUser = Firebase.auth.currentUser
+                ShamAITheme {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LoginApprovalGateScreen(
+                            state = if (currentUserId == null) LoginApprovalUiState.SignedOut else approvalState,
+                            userDisplayName = firebaseUser?.displayName,
+                            userEmail = firebaseUser?.email,
+                            userPhotoUrl = firebaseUser?.photoUrl?.toString(),
+                            isSigningIn = isGateSigningIn,
+                            authError = gateAuthError,
+                            onGoogleSignInClick = {
+                                if (isGateSigningIn) return@LoginApprovalGateScreen
+                                isGateSigningIn = true
+                                gateAuthError = null
+                                acquireGoogleIdToken(
+                                    context = this@MainActivity,
+                                    credentialManager = credentialManager,
+                                    onTokenReceived = { token ->
+                                        scope.launch {
+                                            container.shamAuthRepository.completeGoogleAuth(token)
+                                                .onSuccess {
+                                                    gateAuthError = null
+                                                    currentUserId = Firebase.auth.currentUser?.uid
+                                                    approvalRetryNonce++
+                                                }
+                                                .onFailure { err ->
+                                                    gateAuthError = err.localizedMessage ?: "فشل تسجيل الدخول بحساب Google."
+                                                }
+                                            isGateSigningIn = false
+                                        }
+                                    },
+                                    onError = { msg ->
+                                        gateAuthError = msg
+                                        isGateSigningIn = false
+                                    },
+                                    scope = scope,
+                                    onCancelled = { isGateSigningIn = false }
+                                )
+                            },
+                            onRetry = {
+                                gateAuthError = null
+                                approvalRetryNonce++
+                            },
+                            onSignOut = {
+                                gateAuthError = null
+                                isGateSigningIn = false
+                                signOutGoogle(credentialManager, scope) {
+                                    currentUserId = Firebase.auth.currentUser?.uid
+                                }
+                            }
+                        )
+
+                        ShamIntroSplashOverlay(
+                            visible = showColdLaunchSplash,
+                            onFinished = { showColdLaunchSplash = false }
+                        )
+                    }
+                }
+                return@setContent
+            }
+
+            val sessionKey = currentUserId ?: return@setContent
+            key("approved_$sessionKey") {
                 val mainVm: MainAppViewModel = viewModel(
                     key = "main_$sessionKey",
                     factory = object : ViewModelProvider.Factory {
@@ -300,6 +412,24 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 )
+                val smartStorageVm: SmartStorageViewModel = viewModel(
+                    key = "smart_storage_$sessionKey",
+                    factory = object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                            return SmartStorageViewModel(container.smartStorageEngine) as T
+                        }
+                    }
+                )
+                val socialFeedVm: SocialFeedViewModel = viewModel(
+                    key = "social_feed_$sessionKey",
+                    factory = object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                            return SocialFeedViewModel(container, currentUserId) as T
+                        }
+                    }
+                )
                 val settings by mainVm.settings.collectAsStateWithLifecycle()
                 val observedProfile by communityVm.myUserProfile.collectAsStateWithLifecycle()
 
@@ -334,6 +464,9 @@ class MainActivity : ComponentActivity() {
                             shamAuthViewModel = shamAuthVm,
                             mapsViewModel = mapsVm,
                             adminViewModel = adminVm,
+                            smartStorageViewModel = smartStorageVm,
+                            socialFeedViewModel = socialFeedVm,
+                            offlineSyncManager = container.offlineSyncManager,
                             incomingIntent = incomingIntent,
                             onIntentConsumed = { latestIntentFlow.value = null },
                             onRefreshAuth = { currentUserId = Firebase.auth.currentUser?.uid }
@@ -368,6 +501,9 @@ private fun ShamAppShell(
     shamAuthViewModel: ShamAuthViewModel,
     mapsViewModel: ShamMapsViewModel,
     adminViewModel: AdminPanelViewModel,
+    smartStorageViewModel: SmartStorageViewModel,
+    socialFeedViewModel: SocialFeedViewModel,
+    offlineSyncManager: OfflineSyncManager,
     incomingIntent: Intent?,
     onIntentConsumed: () -> Unit,
     onRefreshAuth: () -> Unit
@@ -376,7 +512,28 @@ private fun ShamAppShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ShamRoutes.HOME
     val isAdmin by communityViewModel.isAdmin.collectAsStateWithLifecycle()
+    val isPlatformOwner by adminViewModel.isPlatformOwner.collectAsStateWithLifecycle()
+    val loginRequests by adminViewModel.loginRequests.collectAsStateWithLifecycle()
+    val pendingLoginCount by adminViewModel.pendingLoginRequestsCount.collectAsStateWithLifecycle()
+    val exportState by container.videoExportManager.state.collectAsStateWithLifecycle()
+    val activeExportTitle by container.videoExportManager.activeProjectTitle.collectAsStateWithLifecycle()
     var pendingReportTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingAdminTab by remember { mutableStateOf<String?>(null) }
+    var dismissedPendingBannerCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isPlatformOwner, adminViewModel.currentUserId, loginRequests) {
+        val ownerUid = adminViewModel.currentUserId
+        if (isPlatformOwner && !ownerUid.isNullOrBlank()) {
+            val pendingTriples = loginRequests
+                .filter { it.approvalStatus == LoginApprovalStatus.PENDING }
+                .map { Triple(it.effectiveUid, it.displayName, it.email) }
+            ShamNotificationHelper.notifyNewPendingLoginRequests(
+                context = container.appContext,
+                ownerUid = ownerUid,
+                pendingRequests = pendingTriples
+            )
+        }
+    }
 
     val primaryTabs = remember {
         listOf(
@@ -410,17 +567,30 @@ private fun ShamAppShell(
             onIntentConsumed()
             return@LaunchedEffect
         }
+        if (dataUri != null && dataUri.scheme == "shamai" && dataUri.host == "link") {
+            navigateToRoute(ShamRoutes.WEBSITE_LINK)
+            onIntentConsumed()
+            return@LaunchedEffect
+        }
         val targetRoute = intent.getStringExtra("sham_target_route")
         if (!targetRoute.isNullOrBlank()) {
+            val adminTabExtra = intent.getStringExtra("sham_admin_tab")
+            if (targetRoute == ShamRoutes.ADMIN_PANEL && !adminTabExtra.isNullOrBlank()) {
+                pendingAdminTab = adminTabExtra
+            }
             when (targetRoute) {
                 ShamRoutes.SHAM_CHAT,
                 ShamRoutes.MAPS,
                 ShamRoutes.ADMIN_PANEL,
                 ShamRoutes.SUPPORT_CENTER,
                 ShamRoutes.REPORTS,
-                ShamRoutes.SOCIAL_HUB -> navigateToRoute(targetRoute)
+                ShamRoutes.SOCIAL_HUB,
+                ShamRoutes.SOCIAL_FEED,
+                ShamRoutes.WEBSITE_LINK,
+                ShamRoutes.SMART_STORAGE -> navigateToRoute(targetRoute)
             }
             intent.removeExtra("sham_target_route")
+            intent.removeExtra("sham_admin_tab")
             onIntentConsumed()
         }
     }
@@ -542,7 +712,8 @@ private fun ShamAppShell(
                                     onOpenUrlInBrowser = { url ->
                                         toolsViewModel.addTab(url)
                                         navController.navigate(ShamRoutes.BROWSER)
-                                    }
+                                    },
+                                    syncManager = offlineSyncManager
                                 )
                             }
                             composable(ShamRoutes.LIBRARY) {
@@ -562,13 +733,19 @@ private fun ShamAppShell(
                                 ProfileScreen(
                                     mainViewModel = mainViewModel,
                                     communityViewModel = communityViewModel,
+                                    socialFeedViewModel = socialFeedViewModel,
                                     onOpenAgentsHub = { navigateToRoute(ShamRoutes.AGENTS) },
                                     onOpenFonts = { navController.navigate(ShamRoutes.FONTS) },
                                     onOpenLibrary = { navigateToRoute(ShamRoutes.LIBRARY) },
                                     onOpenShamChat = { navigateToRoute(ShamRoutes.SHAM_CHAT) },
+                                    onOpenSocialFeed = { navigateToRoute(ShamRoutes.SOCIAL_FEED) },
+                                    onOpenSmartStorage = { navigateToRoute(ShamRoutes.SMART_STORAGE) },
                                     onOpenSupport = { navigateToRoute(ShamRoutes.SUPPORT_CENTER) },
                                     onOpenAccountInfo = { navigateToRoute(ShamRoutes.ACCOUNT_INFO) },
-                                    onAuthChanged = onRefreshAuth
+                                    onAuthChanged = onRefreshAuth,
+                                    onOpenUserProfile = { targetUid ->
+                                        if (targetUid.isNotBlank()) navController.navigate(ShamRoutes.userProfile(targetUid))
+                                    }
                                 )
                             }
                             composable(ShamRoutes.AUTH) {
@@ -593,7 +770,8 @@ private fun ShamAppShell(
                                     viewModel = mainViewModel,
                                     isAdmin = isAdmin,
                                     onNavigate = navigateToRoute,
-                                    onBack = popBack
+                                    onBack = popBack,
+                                    pendingLoginRequestsCount = if (isPlatformOwner) pendingLoginCount else 0
                                 )
                             }
                             composable(ShamRoutes.SETTINGS) {
@@ -606,7 +784,21 @@ private fun ShamAppShell(
                                     onOpenReportsCenter = { navController.navigate(ShamRoutes.REPORTS) },
                                     onOpenAccountInfo = { navController.navigate(ShamRoutes.ACCOUNT_INFO) },
                                     onOpenAuthPortal = openAuth,
+                                    onOpenSmartStorage = { navigateToRoute(ShamRoutes.SMART_STORAGE) },
+                                    onOpenWebsiteLink = { navigateToRoute(ShamRoutes.WEBSITE_LINK) },
+                                    syncManager = offlineSyncManager,
                                     onAuthChanged = onRefreshAuth,
+                                    onBack = popBack
+                                )
+                            }
+                            composable(ShamRoutes.WEBSITE_LINK) {
+                                WebsiteLinkScreen(
+                                    repository = container.websiteLinkRepository,
+                                    syncMessageFlow = mainViewModel.syncMessage,
+                                    isOnline = { mainViewModel.isOnline() },
+                                    onSyncNow = { mainViewModel.syncNow() },
+                                    onOpenAuthPortal = openAuth,
+                                    onMemoryChanged = { mainViewModel.refreshAiMemoryCache() },
                                     onBack = popBack
                                 )
                             }
@@ -716,7 +908,9 @@ private fun ShamAppShell(
                             composable(ShamRoutes.ADMIN_PANEL) {
                                 AdminPanelScreen(
                                     viewModel = adminViewModel,
-                                    onBack = popBack
+                                    onBack = popBack,
+                                    initialTabKey = pendingAdminTab,
+                                    onInitialTabConsumed = { pendingAdminTab = null }
                                 )
                             }
                             composable(ShamRoutes.SUPPORT_CENTER) {
@@ -733,6 +927,132 @@ private fun ShamAppShell(
                                     initialTab = 1,
                                     onAuthSuccess = onRefreshAuth,
                                     onBack = popBack
+                                )
+                            }
+                            composable(ShamRoutes.SMART_STORAGE) {
+                                ShamSmartStorageScreen(
+                                    viewModel = smartStorageViewModel,
+                                    onBack = popBack,
+                                    onOpenRoute = navigateToRoute
+                                )
+                            }
+                            composable(ShamRoutes.SOCIAL_FEED) {
+                                SocialFeedScreen(
+                                    viewModel = socialFeedViewModel,
+                                    onBack = popBack,
+                                    onOpenAuth = openAuth,
+                                    onOpenUserProfile = { targetUid ->
+                                        if (targetUid.isNotBlank()) navController.navigate(ShamRoutes.userProfile(targetUid))
+                                    }
+                                )
+                            }
+                            composable(ShamRoutes.USER_PROFILE) { entry ->
+                                val targetUid = entry.arguments?.getString("uid").orEmpty()
+                                OtherUserProfileScreen(
+                                    targetUid = targetUid,
+                                    viewModel = socialFeedViewModel,
+                                    onBack = popBack,
+                                    onMessageUser = { peerUid, peerName ->
+                                        communityViewModel.startChatWithSavedContact(peerUid, peerName)
+                                        navigateToRoute(ShamRoutes.SHAM_CHAT)
+                                    },
+                                    onHashtagClick = { navigateToRoute(ShamRoutes.SOCIAL_FEED) }
+                                )
+                            }
+                        }
+
+                        if (isPlatformOwner &&
+                            pendingLoginCount > 0 &&
+                            pendingLoginCount != dismissedPendingBannerCount &&
+                            currentRoute != ShamRoutes.ADMIN_PANEL
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ShamSurfaceDark.copy(alpha = 0.96f))
+                                    .border(1.dp, ShamWarning.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        pendingAdminTab = "login_requests"
+                                        navigateToRoute(ShamRoutes.ADMIN_PANEL)
+                                    }
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+                                    .testTag("pending_login_requests_banner")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PersonAdd,
+                                    contentDescription = "طلبات تسجيل دخول معلقة",
+                                    tint = ShamWarning
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "لديك $pendingLoginCount طلب تسجيل دخول بانتظار موافقتك",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ShamSilverBright,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "اضغط لفتح قسم طلبات تسجيل الدخول والمراجعة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ShamWarning,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { dismissedPendingBannerCount = pendingLoginCount },
+                                    modifier = Modifier.testTag("dismiss_pending_login_banner_btn")
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "إخفاء التنبيه", tint = ShamSilverMuted)
+                                }
+                            }
+                        }
+
+                        val exporting = exportState as? VideoExportState.Exporting
+                        if (exporting != null && currentRoute != ShamRoutes.VIDEO_EDITOR) {
+                            val pct = (exporting.progress * 100f).toInt().coerceIn(0, 100)
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ShamSurfaceDark.copy(alpha = 0.96f))
+                                    .border(1.dp, ShamEmerald.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                                    .clickable { navigateToRoute(ShamRoutes.VIDEO_EDITOR) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .testTag("background_export_banner"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "تصدير بالخلفية: ${activeExportTitle.ifBlank { "مشروع فيديو" }}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ShamSilverBright,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "$pct%",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ShamEmeraldBright
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { exporting.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = ShamEmerald,
+                                    trackColor = ShamEmerald.copy(alpha = 0.2f)
                                 )
                             }
                         }

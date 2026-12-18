@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.ShamGlassCard
+import com.example.ui.components.studio.StudioFontsPickerSheet
 import com.example.ui.theme.ArabicFontOption
 import com.example.ui.theme.CustomFontStore
 import com.example.ui.theme.ShamBlue
@@ -72,6 +73,7 @@ fun FontsAppearanceScreen(
     val typo = settings.typography
     var importedFonts by remember { mutableStateOf(CustomFontStore.listFonts(context)) }
     var importStatus by remember { mutableStateOf<String?>(null) }
+    var showStudioFontsSheet by remember { mutableStateOf(false) }
 
     val fontPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -208,6 +210,15 @@ fun FontsAppearanceScreen(
                     Spacer(Modifier.width(6.dp))
                     Text("اختيار ملف خط (.ttf / .otf)")
                 }
+                Button(
+                    onClick = { showStudioFontsSheet = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                    modifier = Modifier.fillMaxWidth().testTag("open_studio_fonts_catalog_btn")
+                ) {
+                    Icon(Icons.Outlined.FontDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("مكتبة خطوط الاستوديو (+28 خطاً واستيراد ZIP)")
+                }
                 importStatus?.let { msg ->
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = ShamEmerald)
                 }
@@ -286,5 +297,24 @@ fun FontsAppearanceScreen(
                 }
             }
         }
+    }
+
+    if (showStudioFontsSheet) {
+        StudioFontsPickerSheet(
+            selectedFontKey = typo.selectedFont.key,
+            isEnglish = false,
+            onSelectFont = { key ->
+                ArabicFontOption.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.let {
+                    viewModel.setFontOption(it)
+                }
+                importedFonts = CustomFontStore.listFonts(context)
+                importStatus = "الخط «$key» جاهز للاستخدام داخل نصوص استوديو المونتاج."
+                showStudioFontsSheet = false
+            },
+            onDismiss = {
+                importedFonts = CustomFontStore.listFonts(context)
+                showStudioFontsSheet = false
+            }
+        )
     }
 }

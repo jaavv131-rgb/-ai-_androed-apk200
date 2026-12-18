@@ -39,10 +39,16 @@ class ShamAuthViewModel(
             _isBusy.value = true
             authRepo.completeGoogleAuth(googleIdToken)
                 .onSuccess { res ->
-                    _statusMessage.value = if (res.isNewUser) {
-                        "تم إنشاء حسابك عبر Google بنجاح."
-                    } else {
-                        "تم تسجيل الدخول بحساب Google بنجاح."
+                    _statusMessage.value = when (res.approvalState) {
+                        is com.example.data.remote.LoginApprovalUiState.Approved -> {
+                            if (res.isNewUser) "تم إنشاء حسابك عبر Google بنجاح."
+                            else "تم تسجيل الدخول بحساب Google بنجاح."
+                        }
+                        is com.example.data.remote.LoginApprovalUiState.Rejected ->
+                            "تم رفض طلب تسجيل الدخول لهذا الحساب."
+                        is com.example.data.remote.LoginApprovalUiState.Revoked ->
+                            "تم إلغاء موافقة الدخول لهذا الحساب."
+                        else -> com.example.data.remote.LOGIN_PENDING_MESSAGE_AR
                     }
                     onAuthenticated()
                 }

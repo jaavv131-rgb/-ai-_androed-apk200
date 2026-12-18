@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -118,6 +119,7 @@ import com.example.ui.components.studio.EffectInspectorPanel
 import com.example.ui.components.studio.KeyframePanel
 import com.example.ui.components.studio.LocalStudioEnglish
 import com.example.ui.components.studio.MaskPanel
+import com.example.ui.components.studio.MotionTrackingPanel
 import com.example.ui.components.studio.OpacityBlendVolumePanel
 import com.example.ui.components.studio.SpeedCurvePanel
 import com.example.ui.components.studio.StickerInspectorPanel
@@ -125,14 +127,18 @@ import com.example.ui.components.studio.StudioAddTextDialog
 import com.example.ui.components.studio.StudioAudioPickerDialog
 import com.example.ui.components.studio.StudioDockActionItem
 import com.example.ui.components.studio.StudioExportDialog
+import com.example.ui.components.studio.StudioFontsPickerSheet
 import com.example.ui.components.studio.StudioProjectsAndTemplatesDialog
 import com.example.ui.components.studio.StudioSaveEffectTemplateDialog
 import com.example.ui.components.studio.StudioStickersDialog
+import com.example.ui.components.studio.StudioTextTemplatesSheet
 import com.example.ui.components.studio.StudioThemeTokens
 import com.example.ui.components.studio.StudioTimelineView
 import com.example.ui.components.studio.TextInspectorPanel
+import com.example.ui.components.studio.TrackBindOption
 import com.example.ui.components.studio.TransformAndCropPanel
 import com.example.ui.components.studio.TransitionPanel
+import com.example.ui.components.studio.UnifiedKeyframePanel
 import com.example.ui.components.studio.formatTimecode
 import com.example.ui.components.studio.st
 import com.example.ui.theme.ShamSilverBright
@@ -142,10 +148,15 @@ import com.example.video.EffectCategory
 import com.example.video.StudioLanguage
 import com.example.viewmodel.TimelineSelection
 import com.example.viewmodel.VideoEditorViewModel
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 private enum class ActiveStudioPanel {
     NONE, SPEED, CURVE, CHROMA, MASK, CUTOUT, BEAUTY, TRANSFORM, ADJUST,
-    KEYFRAME, TRANSITION, OPACITY_VOLUME, RATIO, CANVAS,
+    KEYFRAME, MOTION_TRACK, TRANSITION, OPACITY_VOLUME, RATIO, CANVAS,
     TEXT_INSPECT, STICKER_INSPECT, EFFECT_INSPECT, AUDIO_INSPECT
 }
 
@@ -183,23 +194,33 @@ fun VideoEditorScreen(
     val aiCutoutState by viewModel.aiCutoutState.collectAsStateWithLifecycle()
     val officialPacks by viewModel.officialPacks.collectAsStateWithLifecycle()
     val onlyOfficialMode by viewModel.onlyOfficialEffectsMode.collectAsStateWithLifecycle()
+    val sfxPreviewEnabled by viewModel.sfxPreviewEnabled.collectAsStateWithLifecycle()
     val suggestedEffects by viewModel.suggestedEffects.collectAsStateWithLifecycle()
+    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val copiedKeyframe by viewModel.copiedKeyframe.collectAsStateWithLifecycle()
+    val isTrackingMotion by viewModel.isTrackingMotion.collectAsStateWithLifecycle()
 
     var activePanel by remember { mutableStateOf(ActiveStudioPanel.NONE) }
     var inClipEditDock by remember { mutableStateOf(false) }
     var effectsSheetCategory by remember { mutableStateOf<EffectCategory?>(null) }
     var showEffectsSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
+    var aiSheetInitialTab by remember { mutableStateOf("chat") }
     var showExportDialog by remember { mutableStateOf(false) }
     var showProjectsDialog by remember { mutableStateOf(false) }
     var openTemplatesTab by remember { mutableStateOf(false) }
     var showTextDialog by remember { mutableStateOf(false) }
+    var showTextTemplatesSheet by remember { mutableStateOf(false) }
+    var showFontsPickerSheet by remember { mutableStateOf(false) }
     var showStickersDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
     var pendingAddAsPip by remember { mutableStateOf(false) }
     var pendingReplaceClipId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceEffectLayerId by remember { mutableStateOf<String?>(null) }
+    var trackTargetX by remember { mutableFloatStateOf(0.5f) }
+    var trackTargetY by remember { mutableFloatStateOf(0.5f) }
+    var trackBoxSize by remember { mutableFloatStateOf(0.18f) }
 
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -250,6 +271,17 @@ fun VideoEditorScreen(
                 .background(StudioThemeTokens.WorkspaceBg)
                 .testTag("video_editor_screen")
         ) {
+            AnimatedBrandWatermark(
+                variant = WatermarkVariant.CORNER_BADGE,
+                size = 24.dp,
+                showLabel = true,
+                opacity = 0.09f,
+                playEntrance = false,
+                testTagName = "montage_workspace_watermark",
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 12.dp, vertical = 62.dp)
+            )
             Column(modifier = Modifier.fillMaxSize()) {
                 // 1. Top Studio Bar
                 if (!isFullscreen) {
@@ -356,6 +388,21 @@ fun VideoEditorScreen(
                     } else {
                         Text("Sham AI Studio", color = ShamSilverMuted, style = MaterialTheme.typography.labelMedium)
                     }
+                    if (activePanel == ActiveStudioPanel.MOTION_TRACK && !isFullscreen) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cx = trackTargetX * size.width
+                            val cy = trackTargetY * size.height
+                            val side = trackBoxSize * minOf(size.width, size.height)
+                            drawRect(
+                                color = StudioThemeTokens.AccentPrimary,
+                                topLeft = Offset(cx - side / 2f, cy - side / 2f),
+                                size = Size(side, side),
+                                style = Stroke(width = 2.5.dp.toPx())
+                            )
+                            drawLine(StudioThemeTokens.AccentPrimary, Offset(cx - 10f, cy), Offset(cx + 10f, cy), strokeWidth = 2f)
+                            drawLine(StudioThemeTokens.AccentPrimary, Offset(cx, cy - 10f), Offset(cx, cy + 10f), strokeWidth = 2f)
+                        }
+                    }
                     if (exportConfig.includeWatermark) {
                         AnimatedBrandWatermark(
                             variant = WatermarkVariant.STUDIO_OVERLAY,
@@ -383,6 +430,63 @@ fun VideoEditorScreen(
                         modifier = Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.5f), CircleShape)
                     ) {
                         Icon(Icons.Outlined.FullscreenExit, contentDescription = st("خروج من ملء الشاشة", "Exit fullscreen"), tint = Color.White)
+                    }
+                } else if (showEffectsSheet) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                pendingAddAsPip = false
+                                pendingReplaceClipId = null
+                                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            }
+                            .testTag("effects_add_user_media_btn")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddPhotoAlternate,
+                                contentDescription = st("إضافة صورة أو فيديو", "Add photo or video"),
+                                tint = StudioThemeTokens.CapCutSheetAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = st("وسائطي", "Media"),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { viewModel.togglePlayback() },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .testTag("effects_preview_play_btn")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.62f))
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                contentDescription = st("تشغيل أو إيقاف المعاينة", "Play or pause preview"),
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
                 statusBanner?.let { msg ->
@@ -426,10 +530,36 @@ fun VideoEditorScreen(
                         IconButton(onClick = { viewModel.redo() }, enabled = canRedo, modifier = Modifier.testTag("video_redo_btn")) {
                             Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = st("إعادة", "Redo"), tint = if (canRedo) ShamSilverBright else ShamSilverMuted.copy(alpha = 0.35f), modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = {
-                            selectedClip?.let { activePanel = ActiveStudioPanel.KEYFRAME; inClipEditDock = true }
-                        }) {
-                            Icon(Icons.Outlined.Diamond, contentDescription = st("إطار مفتاحي", "Keyframe"), tint = StudioThemeTokens.Warning, modifier = Modifier.size(19.dp))
+                        val hasKfAtPlayhead = remember(selection, selectedClip, selectedText, selectedSticker, playheadMs, project) {
+                            when (selection) {
+                                is TimelineSelection.Text -> selectedText?.let { t ->
+                                    val loc = (playheadMs - t.startMs).coerceAtLeast(0L)
+                                    t.keyframes.any { kotlin.math.abs(it.timeOffsetMs - loc) < 120L }
+                                } == true
+                                is TimelineSelection.Sticker -> selectedSticker?.let { s ->
+                                    val loc = (playheadMs - s.startMs).coerceAtLeast(0L)
+                                    s.keyframes.any { kotlin.math.abs(it.timeOffsetMs - loc) < 120L }
+                                } == true
+                                else -> selectedClip?.let { c ->
+                                    val stMs = project.clipTimeRanges().firstOrNull { it.first.id == c.id }?.second?.first ?: c.timelineStartMs
+                                    val loc = (playheadMs - stMs).coerceAtLeast(0L)
+                                    c.keyframes.any { kotlin.math.abs(it.timeOffsetMs - loc) < 120L }
+                                } == true
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.toggleKeyframeAtPlayheadForSelection()
+                                activePanel = ActiveStudioPanel.KEYFRAME
+                            },
+                            modifier = Modifier.testTag("transport_keyframe_btn")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Diamond,
+                                contentDescription = st("إطار مفتاحي", "Keyframe"),
+                                tint = if (hasKfAtPlayhead) StudioThemeTokens.AccentPrimary else StudioThemeTokens.Warning,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                         IconButton(onClick = { viewModel.setFullscreenPreview(true) }) {
                             Icon(Icons.Outlined.Fullscreen, contentDescription = st("ملء الشاشة", "Fullscreen"), tint = ShamSilverMuted, modifier = Modifier.size(20.dp))
@@ -505,6 +635,7 @@ fun VideoEditorScreen(
                                         initialCurveTab = activePanel == ActiveStudioPanel.CURVE,
                                         onSpeedChange = { viewModel.updateClipSpeed(c.id, it, recordHistory = false) },
                                         onCurveChange = { pr, pts -> viewModel.updateClipSpeedCurve(c.id, pr, pts, recordHistory = false) },
+                                        onSlowMoChange = { viewModel.updateClipSlowMoMode(c.id, it) },
                                         onClose = closePanel
                                     )
                                 }
@@ -542,6 +673,8 @@ fun VideoEditorScreen(
                                         },
                                         onMergeNext = { viewModel.mergeWithNextClip(c.id) },
                                         onDuplicate = { viewModel.duplicateClip(c.id) },
+                                        onExtractAudio = { viewModel.extractAudioFromClip(c.id) },
+                                        onMoveClip = { delta -> viewModel.moveClip(c.id, delta) },
                                         onClose = closePanel
                                     )
                                 }
@@ -554,15 +687,64 @@ fun VideoEditorScreen(
                                         onClose = closePanel
                                     )
                                 }
-                                ActiveStudioPanel.KEYFRAME -> selectedClip?.let { c ->
-                                    val clipStart = project.clipTimeRanges().firstOrNull { it.first.id == c.id }?.second?.first ?: c.timelineStartMs
-                                    KeyframePanel(
+                                ActiveStudioPanel.KEYFRAME -> {
+                                    val kfInfo = when (selection) {
+                                        is TimelineSelection.Text -> selectedText?.let { t ->
+                                            Triple(t.text.take(18), t.keyframes, t.startMs to (t.endMs - t.startMs))
+                                        }
+                                        is TimelineSelection.Sticker -> selectedSticker?.let { s ->
+                                            Triple("${s.emojiOrSymbol} ${s.label}", s.keyframes, s.startMs to (s.endMs - s.startMs))
+                                        }
+                                        else -> selectedClip?.let { c ->
+                                            val clipStart = project.clipTimeRanges().firstOrNull { it.first.id == c.id }?.second?.first ?: c.timelineStartMs
+                                            Triple(c.title, c.keyframes, clipStart to c.effectiveDurationMs)
+                                        }
+                                    }
+                                    val kfSel = when (selection) {
+                                        is TimelineSelection.Text, is TimelineSelection.Sticker, is TimelineSelection.Clip -> selection
+                                        else -> selectedClip?.let { TimelineSelection.Clip(it.id, it.isOverlayPip) } ?: TimelineSelection.None
+                                    }
+                                    kfInfo?.let { (title, kfs, span) ->
+                                        UnifiedKeyframePanel(
+                                            targetTitle = title,
+                                            keyframes = kfs,
+                                            itemStartMs = span.first,
+                                            itemDurationMs = span.second,
+                                            playheadMs = playheadMs,
+                                            copiedKeyframe = copiedKeyframe,
+                                            onUpsert = { sc, rot, op, ox, oy, ea, x1, y1, x2, y2 ->
+                                                viewModel.upsertKeyframeForTarget(kfSel, sc, rot, op, ox, oy, ea, x1, y1, x2, y2)
+                                            },
+                                            onDelete = { viewModel.deleteKeyframeForTarget(kfSel, it) },
+                                            onMove = { id, ms -> viewModel.moveKeyframeForTarget(kfSel, id, ms) },
+                                            onCopy = { viewModel.copyKeyframe(it) },
+                                            onPaste = { viewModel.pasteKeyframeForTarget(kfSel) },
+                                            onScaleTiming = { viewModel.scaleKeyframesForTarget(kfSel, it) },
+                                            onApplyPreset = { viewModel.applyKeyframeMotionPresetForTarget(kfSel, it) },
+                                            onClear = { viewModel.clearKeyframesForTarget(kfSel) },
+                                            onJumpTo = { viewModel.seekTo(it) },
+                                            onClose = closePanel
+                                        )
+                                    }
+                                }
+                                ActiveStudioPanel.MOTION_TRACK -> selectedClip?.let { c ->
+                                    val options = remember(project) {
+                                        buildList {
+                                            project.textOverlays.forEach { add(TrackBindOption(it.id, "text", "T ${it.text.take(12)}")) }
+                                            project.stickerOverlays.forEach { add(TrackBindOption(it.id, "sticker", "${it.emojiOrSymbol} ${it.label}")) }
+                                            project.overlayClips.forEach { add(TrackBindOption(it.id, "pip", "PIP: ${it.title.take(10)}")) }
+                                        }
+                                    }
+                                    MotionTrackingPanel(
                                         clip = c,
-                                        clipStartMs = clipStart,
-                                        onAddOrUpdate = { sc, rot, op, ox, oy, ea -> viewModel.addOrUpdateKeyframeAtPlayhead(c.id, sc, rot, op, ox, oy, ea) },
-                                        onDelete = { viewModel.deleteKeyframe(c.id, it) },
-                                        onClear = { viewModel.clearKeyframes(c.id) },
-                                        onJumpTo = { viewModel.seekTo(it) },
+                                        targetX = trackTargetX,
+                                        targetY = trackTargetY,
+                                        boxSize = trackBoxSize,
+                                        isTracking = isTrackingMotion,
+                                        bindOptions = options,
+                                        onTargetChange = { x, y, b -> trackTargetX = x; trackTargetY = y; trackBoxSize = b },
+                                        onStartTrack = { viewModel.runMotionTracking(c.id, trackTargetX, trackTargetY, trackBoxSize) },
+                                        onBindOption = { opt -> viewModel.bindMotionTrackToOverlay(c.id, opt.kind, opt.id) },
                                         onClose = closePanel
                                     )
                                 }
@@ -596,6 +778,9 @@ fun VideoEditorScreen(
                                         item = t,
                                         onUpdate = { fn -> viewModel.updateTextOverlay(t.id, recordHistory = false, transform = fn) },
                                         onAddKeyframe = { viewModel.addTextKeyframeAtPlayhead(t.id) },
+                                        onOpenTemplates = { showTextTemplatesSheet = true },
+                                        onOpenFonts = { showFontsPickerSheet = true },
+                                        onOpenKeyframes = { activePanel = ActiveStudioPanel.KEYFRAME },
                                         onDelete = { viewModel.deleteSelectedItem(); closePanel() },
                                         onClose = closePanel
                                     )
@@ -605,6 +790,7 @@ fun VideoEditorScreen(
                                         item = sItem,
                                         onUpdate = { fn -> viewModel.updateStickerOverlay(sItem.id, recordHistory = false, transform = fn) },
                                         onAddKeyframe = { viewModel.addStickerKeyframeAtPlayhead(sItem.id) },
+                                        onOpenKeyframes = { activePanel = ActiveStudioPanel.KEYFRAME },
                                         onDelete = { viewModel.deleteSelectedItem(); closePanel() },
                                         onClose = closePanel
                                     )
@@ -630,6 +816,7 @@ fun VideoEditorScreen(
                                         audio = au,
                                         onUpdate = { fn -> viewModel.updateAudioClipAdvanced(au.id, recordHistory = false, transform = fn) },
                                         onPreview = { viewModel.previewAudioClip(au) },
+                                        onSyncBeats = { viewModel.syncClipsToAudioBeats(au.id) },
                                         onDelete = { viewModel.deleteSelectedItem(); closePanel() },
                                         onClose = closePanel
                                     )
@@ -681,6 +868,7 @@ fun VideoEditorScreen(
                             showEffectsSheet = true
                         }
                         StudioDockActionItem(Icons.Outlined.AutoAwesome, st("ذكاء AI", "AI"), tint = StudioThemeTokens.AccentPrimary, modifier = Modifier.testTag("video_open_ai_montage_btn")) {
+                            aiSheetInitialTab = "chat"
                             viewModel.refreshSuggestedEffects()
                             showAiSheet = true
                         }
@@ -703,6 +891,8 @@ fun VideoEditorScreen(
                         StudioDockActionItem(Icons.Outlined.Speed, st("سرعة", "Speed"), selected = activePanel == ActiveStudioPanel.SPEED) { activePanel = ActiveStudioPanel.SPEED }
                         StudioDockActionItem(Icons.AutoMirrored.Outlined.ShowChart, st("منحنى", "Curve"), selected = activePanel == ActiveStudioPanel.CURVE) { activePanel = ActiveStudioPanel.CURVE }
                         StudioDockActionItem(Icons.Outlined.Diamond, st("مفتاح", "Key"), selected = activePanel == ActiveStudioPanel.KEYFRAME, modifier = Modifier.testTag("video_add_keyframe_btn")) { activePanel = ActiveStudioPanel.KEYFRAME }
+                        StudioDockActionItem(Icons.Outlined.CenterFocusStrong, st("تتبع حركة", "Track"), selected = activePanel == ActiveStudioPanel.MOTION_TRACK, modifier = Modifier.testTag("video_motion_track_btn")) { activePanel = ActiveStudioPanel.MOTION_TRACK }
+                        StudioDockActionItem(Icons.Outlined.MusicNote, st("استخراج صوت", "Extract")) { selectedClip?.let { viewModel.extractAudioFromClip(it.id) } }
                         StudioDockActionItem(Icons.Outlined.BlurOn, st("عزل", "Cutout"), selected = activePanel == ActiveStudioPanel.CUTOUT) { activePanel = ActiveStudioPanel.CUTOUT }
                         StudioDockActionItem(Icons.Outlined.Filter, st("كروما", "Chroma"), selected = activePanel == ActiveStudioPanel.CHROMA) { activePanel = ActiveStudioPanel.CHROMA }
                         StudioDockActionItem(Icons.Outlined.CenterFocusStrong, st("قناع", "Mask"), selected = activePanel == ActiveStudioPanel.MASK) { activePanel = ActiveStudioPanel.MASK }
@@ -782,6 +972,9 @@ fun VideoEditorScreen(
                         viewModel.selectTimelineItem(TimelineSelection.Effect(layerId))
                         viewModel.deleteSelectedItem()
                     },
+                    sfxPreviewEnabled = sfxPreviewEnabled,
+                    onToggleSfxPreview = { viewModel.toggleSfxPreview() },
+                    onAddPairedSfx = { viewModel.attachPairedSfx(it) },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -807,7 +1000,12 @@ fun VideoEditorScreen(
                 onAnimateSelectedClip = { style -> selectedClip?.let { viewModel.animatePhotoClip(it.id, style) } },
                 isEnglish = isEnglish,
                 suggestedEffects = suggestedEffects,
-                onApplySuggestedEffect = { preset -> viewModel.applyEffectPreset(preset, preset.defaultTweaks) }
+                onApplySuggestedEffect = { preset -> viewModel.applyEffectPreset(preset, preset.defaultTweaks) },
+                initialTab = aiSheetInitialTab,
+                ttsState = ttsState,
+                onGenerateTts = { txt, preset -> viewModel.generateTtsIntoTimeline(txt, preset) },
+                onAutoArrangeClips = { viewModel.autoArrangeClips() },
+                onAnalyzeProjectContent = { viewModel.analyzeProjectContentWithAi() }
             )
         }
 
@@ -821,7 +1019,9 @@ fun VideoEditorScreen(
                 onConfigChange = { viewModel.updateExportConfig(it) },
                 onStartExport = { viewModel.exportMp4(it) },
                 onShare = { viewModel.shareExportedMp4(it) },
-                onDismiss = { showExportDialog = false; viewModel.resetExportState() }
+                onDismiss = { showExportDialog = false; viewModel.resetExportState() },
+                onContinueInBackground = { showExportDialog = false },
+                onCancelExport = { viewModel.cancelExport() }
             )
         }
 
@@ -844,7 +1044,39 @@ fun VideoEditorScreen(
                 onAddManual = { txt, anim, fk -> viewModel.addTextOverlay(txt, anim, fk) },
                 onPickMediaForAutoCaptions = { captionMediaPicker.launch(arrayOf("audio/*", "video/*")) },
                 onGenerateFromScript = { viewModel.generateAutoCaptionsFromScript(it) },
-                onDismiss = { showTextDialog = false }
+                onDismiss = { showTextDialog = false },
+                onOpenTemplates = { showTextTemplatesSheet = true },
+                onOpenFonts = { showFontsPickerSheet = true }
+            )
+        }
+
+        if (showTextTemplatesSheet) {
+            StudioTextTemplatesSheet(
+                isEnglish = isEnglish,
+                onSelectTemplate = { tpl ->
+                    viewModel.applyTextTemplate(tpl, updateSelectedIfAny = selectedText != null)
+                    activePanel = ActiveStudioPanel.TEXT_INSPECT
+                    showTextTemplatesSheet = false
+                },
+                onDismiss = { showTextTemplatesSheet = false }
+            )
+        }
+
+        if (showFontsPickerSheet) {
+            StudioFontsPickerSheet(
+                selectedFontKey = selectedText?.fontKey ?: "CAIRO",
+                isEnglish = isEnglish,
+                onSelectFont = { key ->
+                    val target = selectedText
+                    if (target != null) {
+                        viewModel.updateTextOverlay(target.id) { it.copy(fontKey = key) }
+                    } else {
+                        viewModel.addTextOverlay(if (isEnglish) "Sham AI Text" else "نص شام AI", fontKey = key)
+                        activePanel = ActiveStudioPanel.TEXT_INSPECT
+                    }
+                    showFontsPickerSheet = false
+                },
+                onDismiss = { showFontsPickerSheet = false }
             )
         }
 
@@ -859,7 +1091,9 @@ fun VideoEditorScreen(
             StudioAudioPickerDialog(
                 onImportAudioFile = { audioPicker.launch(arrayOf("audio/*")) },
                 onOpenSfxLibrary = { effectsSheetCategory = EffectCategory.AUDIO_SFX; showEffectsSheet = true },
-                onDismiss = { showAudioDialog = false }
+                onDismiss = { showAudioDialog = false },
+                onOpenTts = { aiSheetInitialTab = "tts"; showAiSheet = true },
+                onExtractFromClip = selectedClip?.let { c -> { viewModel.extractAudioFromClip(c.id) } }
             )
         }
 

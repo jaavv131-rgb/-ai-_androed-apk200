@@ -43,11 +43,14 @@ object VideoProceduralEffects {
 
         when (rendererKey) {
             "vfx_rgb_split" -> {
-                val shift = w * 0.018f * intensity * (0.6f + 0.4f * sin(timeSec * 8f))
-                val pr = Paint().apply { style = Paint.Style.STROKE; strokeWidth = shift; color = Color.argb((intensity * 95).roundToInt(), 255, 45, 85) }
-                val pb = Paint().apply { style = Paint.Style.STROKE; strokeWidth = shift; color = Color.argb((intensity * 95).roundToInt(), 0, 210, 255) }
-                canvas.drawRect(shift, 0f, w, h, pr)
-                canvas.drawRect(0f, 0f, w - shift, h, pb)
+                // Real pixel RGB channel separation is applied by VideoPixelProcessor.applyRgbSplit in VideoTimelineRenderer.
+                // Draw only a subtle dynamic scan shimmer matching the shift angle.
+                val y = ((timeSec * 1.1f) % 1f) * h
+                val scan = Paint().apply {
+                    color = Color.argb((intensity * 32).roundToInt(), 0, 240, 255)
+                    strokeWidth = 1.5f
+                }
+                canvas.drawLine(0f, y, w, y, scan)
             }
             "vfx_grid" -> {
                 val p = Paint().apply {
@@ -66,8 +69,8 @@ object VideoProceduralEffects {
                     canvas.drawLine(0f, y, w, y, p)
                 }
             }
-            "vfx_halftone", "fx_comic_dots" -> {
-                val spacing = (w / 18f).coerceAtLeast(14f)
+            "vfx_halftone" -> {
+                val spacing = (w / 18f).coerceAtLeast(10f)
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.argb((intensity * 78).roundToInt(), tintR, tintG, tintB)
                 }
@@ -85,6 +88,30 @@ object VideoProceduralEffects {
                     row++
                 }
             }
+            "fx_comic_dots" -> {
+                val spacing = (w / 14f).coerceAtLeast(8f)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                val cx = w * 0.5f; val cy = h * 0.5f
+                val maxD = kotlin.math.hypot(cx, cy).coerceAtLeast(1f)
+                var y = spacing * 0.5f
+                while (y < h) {
+                    var x = spacing * 0.5f
+                    while (x < w) {
+                        val edgeFactor = (kotlin.math.hypot(x - cx, y - cy) / maxD).coerceIn(0f, 1f)
+                        if (edgeFactor > 0.35f) {
+                            val r = spacing * 0.34f * ((edgeFactor - 0.35f) / 0.65f) * intensity
+                            p.color = Color.argb((intensity * edgeFactor * 165).roundToInt(), tintR, tintG, tintB)
+                            canvas.drawCircle(x, y, r.coerceAtLeast(1f), p)
+                        }
+                        x += spacing
+                    }
+                    y += spacing
+                }
+                val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = (w * 0.014f).coerceAtLeast(2f); color = Color.argb((intensity * 210).roundToInt(), 12, 12, 18)
+                }
+                canvas.drawRect(ink.strokeWidth, ink.strokeWidth, w - ink.strokeWidth, h - ink.strokeWidth, ink)
+            }
             "vfx_scan_laser" -> {
                 val y = ((timeSec * 0.45f) % 1f) * h
                 val glow = Paint().apply {
@@ -97,16 +124,16 @@ object VideoProceduralEffects {
                 }
                 canvas.drawRect(0f, y - h * 0.08f, w, y + h * 0.08f, glow)
             }
-            "vfx_mirror" -> {
+            "vfx_mirror", "vfx_mirror_quad" -> {
                 val seam = Paint().apply {
-                    shader = LinearGradient(
-                        w * 0.47f, 0f, w * 0.53f, 0f,
-                        intArrayOf(Color.TRANSPARENT, Color.argb((intensity * 130).roundToInt(), tintR, tintG, tintB), Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.5f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
+                    color = Color.argb((intensity * 48).roundToInt(), 255, 255, 255)
+                    strokeWidth = 1.2f
                 }
-                canvas.drawRect(w * 0.47f, 0f, w * 0.53f, h, seam)
+                val normDeg = ((directionDeg % 360f) + 360f) % 360f
+                val isQuad = rendererKey == "vfx_mirror_quad" || normDeg in 135f..225f
+                val isHoriz = abs(sin(rad)) > 0.707f
+                if (isQuad || !isHoriz) canvas.drawLine(w * 0.5f, 0f, w * 0.5f, h, seam)
+                if (isQuad || isHoriz) canvas.drawLine(0f, h * 0.5f, w, h * 0.5f, seam)
             }
             "vfx_sketch" -> {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -252,7 +279,7 @@ object VideoProceduralEffects {
                 canvas.drawCircle(w - fx, h - fy, w * 0.06f, ring)
                 canvas.drawCircle(w * 0.5f + (w * 0.5f - fx) * 0.45f, h * 0.5f + (h * 0.5f - fy) * 0.45f, w * 0.03f, ring)
             }
-            "fx_god_rays", "fx_prism_beams" -> {
+            "fx_god_rays" -> {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG)
                 for (i in 0 until 5) {
                     val spread = (i - 2) * 0.22f + sin(timeSec * 0.5f + i) * 0.06f
@@ -270,19 +297,53 @@ object VideoProceduralEffects {
                     canvas.drawPath(path, p)
                 }
             }
-            "fx_shake_cam", "fx_zoom_pulse", "fx_tilt_3d" -> {
-                val pulse = 0.5f + 0.5f * sin(timeSec * 9f)
-                val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = (w * (0.012f + 0.018f * pulse) * intensity).coerceAtLeast(3f)
-                    color = Color.argb((intensity * 160).roundToInt(), tintR, tintG, tintB)
+            "fx_prism_beams" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                val colors = intArrayOf(0xFF22D3EE.toInt(), 0xFFEC4899.toInt(), 0xFFFACC15.toInt(), 0xFFA855F7.toInt())
+                for (i in colors.indices) {
+                    val ox = if (i % 2 == 0) 0f else w
+                    val oy = h * (0.18f + i * 0.20f)
+                    val tx = if (i % 2 == 0) w else 0f
+                    val ty = h * (0.72f - i * 0.14f + sin(timeSec * 1.4f + i) * 0.08f)
+                    val path = Path().apply {
+                        moveTo(ox, oy - h * 0.04f)
+                        lineTo(tx, ty - h * 0.11f)
+                        lineTo(tx, ty + h * 0.11f)
+                        lineTo(ox, oy + h * 0.04f)
+                        close()
+                    }
+                    val c = colors[i]
+                    p.shader = LinearGradient(
+                        ox, oy, tx, ty,
+                        intArrayOf(Color.argb((intensity * 130).roundToInt(), Color.red(c), Color.green(c), Color.blue(c)), Color.TRANSPARENT),
+                        null, Shader.TileMode.CLAMP
+                    )
+                    canvas.drawPath(path, p)
                 }
-                canvas.save()
-                if (rendererKey == "fx_tilt_3d") {
-                    canvas.rotate(sin(timeSec * 2.5f) * 3.5f * intensity, w / 2f, h / 2f)
+            }
+            "fx_shake_cam", "fx_zoom_pulse", "fx_tilt_3d",
+            "fx_3d_cube_spin", "fx_3d_float", "fx_3d_swing",
+            "dir_slide_right", "dir_slide_left", "dir_slide_up", "dir_slide_down",
+            "dir_zoom_in", "dir_zoom_out", "dir_forward", "dir_back",
+            "comp_zoom_shake", "fx_whip_pan", "fx_speed_rush", "fx_slow_drift", "fx_bounce_beat" -> {
+                // Real 2D/3D frame transform (translation, scale, android.graphics.Camera perspective)
+                // is applied directly to the video frame by VideoTimelineRenderer. No fake border overlay.
+                if (rendererKey == "fx_speed_rush" || rendererKey == "dir_forward") {
+                    val streak = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((intensity * 70).roundToInt(), tintR, tintG, tintB)
+                        strokeWidth = 1.6f
+                    }
+                    for (i in 0 until 14) {
+                        val a = (i / 14f) * 2f * PI.toFloat()
+                        canvas.drawLine(
+                            w * 0.5f + cos(a) * minOf(w, h) * 0.38f,
+                            h * 0.5f + sin(a) * minOf(w, h) * 0.38f,
+                            w * 0.5f + cos(a) * maxOf(w, h) * 0.72f,
+                            h * 0.5f + sin(a) * maxOf(w, h) * 0.72f,
+                            streak
+                        )
+                    }
                 }
-                canvas.drawRect(w * 0.03f, h * 0.03f, w * 0.97f, h * 0.97f, border)
-                canvas.restore()
             }
             "fx_vignette_mask", "fx_spotlight" -> {
                 val isSpot = rendererKey == "fx_spotlight"
@@ -346,15 +407,23 @@ object VideoProceduralEffects {
                     )
                 }
             }
-            "fx_pixel_mosaic" -> {
-                val cell = (w / 14f).coerceAtLeast(14f)
-                val p = Paint()
-                val stepRng = Random(seed + (timeSec * 6f).toInt())
-                for (i in 0 until 18) {
-                    val gx = stepRng.nextInt((w / cell).toInt().coerceAtLeast(1)) * cell
-                    val gy = stepRng.nextInt((h / cell).toInt().coerceAtLeast(1)) * cell
-                    p.color = Color.argb((intensity * 105).roundToInt(), tintR, tintG, tintB)
-                    canvas.drawRect(gx, gy, gx + cell, gy + cell, p)
+            "fx_pixel_mosaic", "vfx_blur_motion", "comp_light_blur",
+            "vfx_face_glow", "vfx_face_smooth", "vfx_face_rosy", "vfx_body_aura",
+            "vfx_ai_enhance", "vfx_ai_neon_edge", "vfx_ai_cartoon",
+            "vfx_shadow_reflect", "vfx_water_reflection", "vfx_thermal", "vfx_duotone",
+            "dir_brighten", "dir_darken" -> {
+                // Real pixel processing runs in VideoPixelProcessor via VideoTimelineRenderer.
+                if (rendererKey == "comp_light_blur") {
+                    val cx = w * (0.5f + 0.42f * cos(rad + timeSec * 1.1f))
+                    val cy = h * (0.5f + 0.42f * sin(rad + timeSec * 1.1f))
+                    val leak = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            cx, cy, maxOf(w, h) * 0.62f,
+                            intArrayOf(Color.argb((intensity * 150).roundToInt(), tintR, tintG, tintB), Color.TRANSPARENT),
+                            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(0f, 0f, w, h, leak)
                 }
             }
             "fx_gold_shimmer" -> {
@@ -440,7 +509,215 @@ object VideoProceduralEffects {
                 }
                 canvas.drawRect(0f, 0f, w, h, p)
             }
+            "fx_ice_crystal" -> {
+                val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w / 2f, h / 2f, maxOf(w, h) * 0.64f,
+                        intArrayOf(Color.TRANSPARENT, Color.argb((intensity * 175).roundToInt(), 186, 230, 253)),
+                        floatArrayOf(0.55f, 1f), Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, rim)
+                val shard = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.6f
+                    color = Color.argb((intensity * 200).roundToInt(), 224, 242, 254)
+                }
+                for (i in 0 until 12) {
+                    val a = (i / 12f) * 2f * PI.toFloat() + timeSec * 0.15f
+                    val ox = w * 0.5f + cos(a) * w * 0.48f
+                    val oy = h * 0.5f + sin(a) * h * 0.48f
+                    canvas.drawLine(ox, oy, ox - cos(a + 0.35f) * w * 0.14f, oy - sin(a + 0.35f) * h * 0.14f, shard)
+                }
+            }
+            "fx_frost_shatter" -> {
+                val glint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((intensity * 92).roundToInt(), 103, 232, 249) }
+                val crack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (w * 0.008f).coerceAtLeast(1.8f)
+                    color = Color.argb((intensity * 235).roundToInt(), 240, 249, 255)
+                }
+                for (i in 0 until 14) {
+                    val a = (i / 14f) * 2f * PI.toFloat()
+                    val ox = w * 0.5f + cos(a) * w * 0.52f
+                    val oy = h * 0.5f + sin(a) * h * 0.52f
+                    val mx = w * 0.5f + cos(a + 0.14f) * w * 0.30f
+                    val my = h * 0.5f + sin(a + 0.14f) * h * 0.30f
+                    val ix = w * 0.5f + cos(a - 0.10f) * w * 0.14f
+                    val iy = h * 0.5f + sin(a - 0.10f) * h * 0.14f
+                    canvas.drawLine(ox, oy, mx, my, crack)
+                    canvas.drawLine(mx, my, ix, iy, crack)
+                    if (i % 3 == 0) {
+                        val poly = Path().apply { moveTo(ox, oy); lineTo(mx, my); lineTo(ix, iy); close() }
+                        canvas.drawPath(poly, glint)
+                    }
+                }
+            }
+            "fx_fog_dense" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (i in 0 until 10) {
+                    val cx = ((rng.nextFloat() + timeSec * (0.04f + i * 0.008f)) % 1.4f - 0.2f) * w
+                    val cy = (0.35f + rng.nextFloat() * 0.65f) * h
+                    val r = maxOf(w, h) * (0.34f + rng.nextFloat() * 0.24f)
+                    p.shader = RadialGradient(
+                        cx, cy, r,
+                        intArrayOf(Color.argb((intensity * 125).roundToInt(), 226, 232, 240), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawCircle(cx, cy, r, p)
+                }
+            }
+            "fx_shadow_drape" -> {
+                val p = Paint().apply {
+                    shader = LinearGradient(
+                        0f, 0f, w * cos(rad).coerceAtLeast(0.2f), h,
+                        intArrayOf(Color.argb((intensity * 175).roundToInt(), 2, 6, 23), Color.TRANSPARENT, Color.argb((intensity * 130).roundToInt(), 2, 6, 23)),
+                        floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, p)
+            }
+            "fx_ai_scan_mesh" -> {
+                val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb((intensity * 125).roundToInt(), 0, 230, 180)
+                    strokeWidth = 1.1f
+                }
+                val step = (minOf(w, h) / 10f).coerceAtLeast(8f)
+                var y = 0f; while (y < h) { canvas.drawLine(0f, y, w, y, line); y += step }
+                var x = 0f; while (x < w) { canvas.drawLine(x, 0f, x, h, line); x += step }
+                val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f; color = Color.argb((intensity * 225).roundToInt(), 52, 211, 153) }
+                val pad = minOf(w, h) * 0.18f
+                canvas.drawRect(pad, pad, w - pad, h - pad, box)
+                val scanY = ((timeSec * 0.55f) % 1f) * h
+                canvas.drawLine(0f, scanY, w, scanY, box)
+            }
+            "fx_ai_hologram" -> {
+                val cyan = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((intensity * 135).roundToInt(), 34, 211, 238); strokeWidth = 1.4f }
+                val mag = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb((intensity * 95).roundToInt(), 217, 70, 239); strokeWidth = 1.1f }
+                val step = (h / 18f).coerceAtLeast(4f)
+                var y = 0f
+                while (y < h) {
+                    val wave = sin(y * 0.12f + timeSec * 5f) * 7f
+                    canvas.drawLine(0f, y, w, y + wave, cyan)
+                    canvas.drawLine(0f, y + 1.5f, w, y - wave * 0.6f, mag)
+                    y += step
+                }
+                val wash = Paint().apply {
+                    shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.TRANSPARENT, Color.argb((intensity * 75).roundToInt(), 34, 211, 238), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, wash)
+            }
+            "fx_face_sparkle_crown" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (i in 0 until 7) {
+                    val a = PI.toFloat() + (i / 6f) * PI.toFloat()
+                    val sx = w * 0.5f + cos(a) * w * 0.22f
+                    val sy = h * 0.24f + sin(a) * h * 0.06f
+                    val tw = 0.5f + 0.5f * sin(timeSec * 5f + i)
+                    val r = (w * 0.018f * tw * intensity).coerceAtLeast(2f)
+                    p.color = Color.argb((intensity * 235).roundToInt(), 255, 240, 175)
+                    canvas.drawLine(sx - r, sy, sx + r, sy, p)
+                    canvas.drawLine(sx, sy - r, sx, sy + r, p)
+                    canvas.drawCircle(sx, sy, r * 0.35f, p)
+                }
+            }
+            "fx_body_wings_glow" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (w * 0.012f).coerceAtLeast(3f)
+                    color = Color.argb((intensity * 185).roundToInt(), tintR, tintG, tintB)
+                }
+                val flap = sin(timeSec * 3.8f) * h * 0.05f
+                for (side in listOf(-1f, 1f)) {
+                    val path = Path().apply {
+                        moveTo(w * 0.5f + side * w * 0.1f, h * 0.48f)
+                        quadTo(w * 0.5f + side * w * 0.36f, h * 0.22f + flap, w * 0.5f + side * w * 0.44f, h * 0.46f + flap)
+                        quadTo(w * 0.5f + side * w * 0.30f, h * 0.62f, w * 0.5f + side * w * 0.1f, h * 0.54f)
+                    }
+                    canvas.drawPath(path, p)
+                }
+            }
+            "fx_neon_tubes" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (w * 0.014f).coerceAtLeast(3.5f)
+                    color = Color.argb((intensity * 220).roundToInt(), tintR, tintG, tintB)
+                }
+                val shift = sin(timeSec * 2.2f) * w * 0.06f
+                canvas.drawLine(w * 0.12f + shift, h * 0.1f, w * 0.12f - shift, h * 0.9f, p)
+                canvas.drawLine(w * 0.88f - shift, h * 0.1f, w * 0.88f + shift, h * 0.9f, p)
+            }
+            "fx_vintage_sepia_scratch" -> {
+                val sRng = Random(seed + (timeSec * 15f).toInt())
+                val p = Paint().apply {
+                    color = Color.argb((intensity * 120).roundToInt(), 255, 240, 210)
+                    strokeWidth = 1.2f
+                }
+                for (i in 0 until 4) {
+                    val x = sRng.nextFloat() * w
+                    canvas.drawLine(x, 0f, x + (sRng.nextFloat() - 0.5f) * 8f, h, p)
+                }
+            }
+            "fx_3d_tunnel" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2f
+                }
+                for (i in 0 until 8) {
+                    val frac = ((i / 8f) + timeSec * 0.45f) % 1f
+                    val hw = w * 0.08f + frac * w * 0.48f
+                    val hh = h * 0.08f + frac * h * 0.48f
+                    p.color = Color.argb((intensity * (1f - frac * 0.5f) * 200).roundToInt(), tintR, tintG, tintB)
+                    canvas.drawRect(w * 0.5f - hw, h * 0.5f - hh, w * 0.5f + hw, h * 0.5f + hh, p)
+                }
+            }
+            "fx_3d_floating_shards" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (i in 0 until 12) {
+                    val depth = 0.4f + (i % 3) * 0.3f
+                    val cx = ((rng.nextFloat() + timeSec * 0.08f * depth) % 1f) * w
+                    val cy = ((rng.nextFloat() + sin(timeSec * 1.5f + i) * 0.08f) + 1f) % 1f * h
+                    val sz = w * 0.03f * depth * intensity
+                    p.color = Color.argb((intensity * 155 * depth).roundToInt(), tintR, tintG, tintB)
+                    val tri = Path().apply {
+                        moveTo(cx, cy - sz)
+                        lineTo(cx + sz, cy + sz * 0.6f)
+                        lineTo(cx - sz * 0.8f, cy + sz)
+                        close()
+                    }
+                    canvas.drawPath(tri, p)
+                }
+            }
+            "fx_body_electric_outline" -> {
+                VideoProceduralEffectsExtended.draw(canvas, width, height, "fx_electric_arcs", intensity * 0.85f, timeSec, progress, 56, 224, 255, directionDeg, seed)
+            }
+            "fx_body_fire_outline" -> {
+                draw(canvas, width, height, "fx_fire_embers", intensity * 0.78f, timeSec, progress, 255, 110, 20, directionDeg, seed)
+            }
+            "fx_halo_blur" -> {
+                val mist = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.5f, h * 0.5f, maxOf(w, h) * 0.65f,
+                        intArrayOf(Color.TRANSPARENT, Color.argb((intensity * 105 * (1f - progress * 0.45f)).roundToInt(), 255, 255, 255)),
+                        floatArrayOf(0.30f, 1f), Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, mist)
+            }
+            "fx_3d_card_flip", "crossfade", "slide_left", "slide_right", "slide_up", "slide_down",
+            "zoom_in", "zoom_out", "wipe_right", "wipe_left", "wipe_up", "wipe_down",
+            "glitch_cut", "spin_360", "spin_ccw", "flip_3d", "flip_3d_vertical",
+            "mask_circle", "mask_circle_out", "split_horizontal", "split_vertical", "merge_horizontal",
+            "whip_pan_left", "whip_pan_right", "whip_pan_up", "whip_pan_down",
+            "speed_ramp_fast", "speed_ramp_slow", "glitch_flash" -> {
+                // Handled by VideoEffectTransformEngine / VideoTimelineRenderer.renderTransitionPair.
+            }
             else -> {
+                if (VideoProceduralEffectsExtended.draw(
+                        canvas, width, height, rendererKey, intensity, timeSec, progress,
+                        tintR, tintG, tintB, directionDeg, seed
+                    )
+                ) return
                 val wash = Paint().apply {
                     color = Color.argb((intensity * 36 * (1f - progress * 0.3f)).roundToInt(), tintR, tintG, tintB)
                 }

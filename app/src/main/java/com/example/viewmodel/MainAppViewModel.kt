@@ -15,6 +15,7 @@ import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.ShamSettingsState
 import com.example.data.remote.WebSearchResult
+import com.example.data.remote.WebsiteLinkLogic
 import com.example.di.ShamContainer
 import com.example.ui.theme.ArabicFontOption
 import com.google.firebase.Firebase
@@ -55,6 +56,10 @@ class MainAppViewModel(
     private val settingsStore = container.settingsStore
     private val aiRepo = container.aiRepository
     private val syncRepo get() = container.firestoreSyncRepository
+    private val websiteLinkRepo get() = container.websiteLinkRepository
+
+    @Volatile
+    private var cachedMemoryContext: String = ""
 
     val isGuestMode: Boolean get() = false
 
@@ -167,6 +172,25 @@ class MainAppViewModel(
             if (currentUserId != null) {
                 dao.claimLegacyConversationsForUser("uid:$currentUserId")
             }
+            refreshAiMemoryCacheInternal()
+        }
+    }
+
+    fun refreshAiMemoryCache() {
+        viewModelScope.launch {
+            refreshAiMemoryCacheInternal()
+        }
+    }
+
+    private suspend fun refreshAiMemoryCacheInternal() {
+        runCatching {
+            val uid = currentUserId
+            val items = if (uid != null && isOnline()) {
+                websiteLinkRepo.listAiMemory(uid)
+            } else {
+                websiteLinkRepo.listPendingMemory()
+            }
+            cachedMemoryContext = WebsiteLinkLogic.formatMemoryContext(items)
         }
     }
 
@@ -447,6 +471,19 @@ class MainAppViewModel(
         forceWebSearch: Boolean
     ) {
         val preferLocal = settingsStore.settingsFlow.first().preferOfflineLocalMode
+        val extractedFact = WebsiteLinkLogic.extractRememberFact(userPrompt)
+        if (extractedFact != null) {
+            runCatching {
+                websiteLinkRepo.saveAiMemory(
+                    memoryKey = extractedFact.take(42),
+                    summary = extractedFact,
+                    category = "preference",
+                    source = "auto",
+                    isOnline = isOnline()
+                )
+                refreshAiMemoryCacheInternal()
+            }
+        }
         aiRepo.streamChatReply(
             tier = tier,
             historyPairs = historyPairs,
@@ -454,7 +491,8 @@ class MainAppViewModel(
             attachedBitmaps = attachedBitmaps,
             attachedDocumentText = attachedDocumentText,
             forceWebSearch = forceWebSearch,
-            forceLocalOnly = preferLocal
+            forceLocalOnly = preferLocal,
+            memoryContext = cachedMemoryContext.takeIf { it.isNotBlank() }
         ).collect { event ->
             when (event) {
                 is AiStreamEvent.Loading -> _chatSendState.value = ChatSendState.Loading
@@ -615,7 +653,8 @@ class MainAppViewModel(
         viewModelScope.launch {
             _isGeneratingChatImage.value = true
             try {
-                val res = aiRepo.generateOrEditImage(prompt)
+                val reference = _pendingBitmaps.value.firstOrNull()
+                val res = aiRepo.generateOrEditImage(prompt = prompt, sourceBitmap = reference)
                 res.onSuccess { bmp ->
                     _generatedImageInChat.value = bmp
                 }.onFailure { err ->
@@ -629,6 +668,10 @@ class MainAppViewModel(
                 _isGeneratingChatImage.value = false
             }
         }
+    }
+
+    fun attachGeneratedImageForReEdit(bitmap: Bitmap) {
+        _pendingBitmaps.value = (listOf(bitmap) + _pendingBitmaps.value.filterNot { it === bitmap }).take(4)
     }
 
     fun clearGeneratedChatImage() {
@@ -883,8 +926,48 @@ class MainAppViewModel(
                         dao.upsertNote(note.copy(syncedToCloud = true))
                     }
                 }
+                // Flush queued AI memory notes & pull remote conversations/memory without duplicating IDs.
+                websiteLinkRepo.flushPendingMemoryQueue(uid)
+                val remoteConversations = syncRepo.pullRemoteConversations(uid)
+                val scopeKey = "uid:$uid"
+                for ((remoteConv, remoteMsgs) in remoteConversations) {
+                    val existing = dao.getConversationOnce(remoteConv.id)
+                    val remoteUpdated = remoteConv.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                    if (existing == null || remoteUpdated > existing.updatedAt) {
+                        dao.upsertConversation(
+                            ConversationEntity(
+                                id = remoteConv.id,
+                                title = remoteConv.title.ifBlank { "محادثة" },
+                                modelTier = remoteConv.modelTier.ifBlank { "SHAM" },
+                                lastPreview = remoteConv.lastMessagePreview,
+                                messageCount = maxOf(remoteConv.messageCount.toInt(), remoteMsgs.size),
+                                syncedToCloud = true,
+                                ownerScopeKey = scopeKey,
+                                createdAt = existing?.createdAt ?: remoteConv.createdAt?.toDate()?.time ?: remoteUpdated,
+                                updatedAt = remoteUpdated
+                            )
+                        )
+                    }
+                    val localMsgIds = dao.getMessagesOnce(remoteConv.id).map { it.id }.toSet()
+                    for (rm in remoteMsgs) {
+                        if (rm.id !in localMsgIds && rm.id.isNotBlank()) {
+                            dao.upsertMessage(
+                                MessageEntity(
+                                    id = rm.id,
+                                    conversationId = remoteConv.id,
+                                    role = if (rm.role == "model") "model" else "user",
+                                    content = rm.content,
+                                    modelUsed = rm.modelUsed.ifBlank { "SHAM" },
+                                    createdAt = rm.createdAt?.toDate()?.time ?: remoteUpdated
+                                )
+                            )
+                        }
+                    }
+                }
+                refreshAiMemoryCacheInternal()
+                websiteLinkRepo.touchSessionsLastSync(uid)
                 settingsStore.setLastSyncTimestamp(System.currentTimeMillis())
-                _syncMessage.value = "تمت المزامنة السحابية بنجاح."
+                _syncMessage.value = "تمت المزامنة السحابية الموحدة (الحساب والمحادثات والذاكرة) بنجاح."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -82,6 +82,8 @@ import com.example.video.EffectPreset
 import com.example.video.MontageChatMessage
 import com.example.video.MontageStylePreset
 import com.example.video.StudioAiTaskState
+import com.example.video.StudioTtsHelper
+import com.example.video.StudioTtsVoicePreset
 import com.example.video.SuggestedEffectItem
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -105,11 +107,16 @@ fun AiMontageSheet(
     onAnimateSelectedClip: (String) -> Unit = {},
     isEnglish: Boolean = false,
     suggestedEffects: List<SuggestedEffectItem> = emptyList(),
-    onApplySuggestedEffect: (EffectPreset) -> Unit = {}
+    onApplySuggestedEffect: (EffectPreset) -> Unit = {},
+    initialTab: String = "chat",
+    ttsState: StudioAiTaskState = StudioAiTaskState.Idle,
+    onGenerateTts: (String, StudioTtsVoicePreset) -> Unit = { _, _ -> },
+    onAutoArrangeClips: () -> Unit = {},
+    onAnalyzeProjectContent: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var activeTab by remember { mutableStateOf("chat") } // chat | auto | image | cutout | captions
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) } // chat | auto | image | cutout | captions | tts
     val selectedInputs = remember { mutableStateListOf<AiMontageMediaInput>() }
     var prompt by remember { mutableStateOf("") }
     var commandInput by remember { mutableStateOf("") }
@@ -122,6 +129,8 @@ fun AiMontageSheet(
 
     var erasePrompt by remember { mutableStateOf("") }
     var scriptInput by remember { mutableStateOf("") }
+    var ttsText by remember { mutableStateOf("") }
+    var ttsPreset by remember { mutableStateOf(StudioTtsHelper.presets.first()) }
 
     val quickCommands = remember(isEnglish) {
         if (isEnglish) {
@@ -205,12 +214,14 @@ fun AiMontageSheet(
                 item { FilterChip(selected = activeTab == "image", onClick = { activeTab = "image" }, label = { Text(if (isEnglish) "AI Image" else "توليد صورة") }, modifier = Modifier.testTag("ai_montage_mode_image")) }
                 item { FilterChip(selected = activeTab == "cutout", onClick = { activeTab = "cutout" }, label = { Text(if (isEnglish) "Cutout" else "عزل وحذف") }, modifier = Modifier.testTag("ai_montage_mode_cutout")) }
                 item { FilterChip(selected = activeTab == "captions", onClick = { activeTab = "captions" }, label = { Text(if (isEnglish) "Captions" else "ترجمة وتحريك") }, modifier = Modifier.testTag("ai_montage_mode_captions")) }
+                item { FilterChip(selected = activeTab == "tts", onClick = { activeTab = "tts" }, label = { Text(if (isEnglish) "Voice TTS" else "نص لصوت") }, modifier = Modifier.testTag("ai_montage_mode_tts")) }
             }
 
             val activeAiTaskLabel = when {
                 aiImageState is StudioAiTaskState.Loading -> aiImageState.label
                 aiCaptionState is StudioAiTaskState.Loading -> aiCaptionState.label
                 aiCutoutState is StudioAiTaskState.Loading -> aiCutoutState.label
+                ttsState is StudioAiTaskState.Loading -> ttsState.label
                 isAiBusy -> if (isEnglish) "Processing with AI…" else "جارٍ المعالجة بالذكاء الاصطناعي…"
                 else -> null
             }
@@ -378,6 +389,17 @@ fun AiMontageSheet(
                         Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                         Text(if (isEnglish) "Build Auto Montage" else "إنشاء المونتاج التلقائي")
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onAutoArrangeClips, modifier = Modifier.weight(1f).testTag("ai_auto_arrange_btn")) {
+                            Text(if (isEnglish) "Auto Arrange" else "ترتيب تلقائي", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onAnalyzeProjectContent(); activeTab = "chat" },
+                            modifier = Modifier.weight(1f).testTag("ai_analyze_content_btn")
+                        ) {
+                            Text(if (isEnglish) "Analyze Video" else "تحليل واقتراحات", fontSize = 11.sp)
+                        }
+                    }
                 }
                 "image" -> {
                     OutlinedTextField(
@@ -491,6 +513,45 @@ fun AiMontageSheet(
                             }
                         }
                     }
+                }
+                "tts" -> {
+                    Text(
+                        if (isEnglish) "Convert any text into a local WAV voiceover using your device's TTS voices (offline when voice pack is installed)."
+                        else "حوّل أي نص إلى تعليق صوتي WAV محلي وأضفه مباشرة إلى الخط الزمني (يعمل أوفلاين عند توفر حزمة الصوت على الجهاز).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ShamSilverMuted
+                    )
+                    OutlinedTextField(
+                        value = ttsText,
+                        onValueChange = { ttsText = it },
+                        label = { Text(if (isEnglish) "Voiceover script" else "نص التعليق الصوتي") },
+                        placeholder = { Text(if (isEnglish) "Welcome to Sham AI Studio…" else "أهلاً بكم في استوديو Sham AI…") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth().testTag("ai_tts_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(StudioTtsHelper.presets, key = { it.key }) { preset ->
+                            FilterChip(
+                                selected = ttsPreset.key == preset.key,
+                                onClick = { ttsPreset = preset },
+                                label = { Text(if (isEnglish) preset.labelEn else preset.labelAr) },
+                                modifier = Modifier.testTag("ai_tts_voice_${preset.key}")
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { if (ttsText.isNotBlank()) onGenerateTts(ttsText, ttsPreset) },
+                        enabled = ttsText.isNotBlank() && ttsState !is StudioAiTaskState.Loading,
+                        colors = ButtonDefaults.buttonColors(containerColor = ShamEmerald, contentColor = ShamObsidian),
+                        modifier = Modifier.fillMaxWidth().testTag("ai_tts_generate_btn")
+                    ) {
+                        if (ttsState is StudioAiTaskState.Loading) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ShamObsidian)
+                        } else {
+                            Text(if (isEnglish) "Synthesize & Add to Timeline" else "توليد وإضافة إلى مسار الصوت")
+                        }
+                    }
+                    AiTaskStatusLine(ttsState)
                 }
             }
         }

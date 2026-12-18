@@ -74,8 +74,13 @@ class AdminRepository(
             emit(false)
             return@flow
         }
+        val currentUser = auth.currentUser
+        if (currentUser != null && isPlatformOwnerEmail(currentUser.email, currentUser.isEmailVerified)) {
+            emit(true)
+            return@flow
+        }
         val tokenAdmin = runCatching {
-            val token = auth.currentUser?.getIdToken(false)?.await()
+            val token = currentUser?.getIdToken(false)?.await()
             token?.claims?.get("admin") == true
         }.getOrDefault(false)
         if (tokenAdmin) {

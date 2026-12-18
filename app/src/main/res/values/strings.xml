@@ -19,4 +19,11 @@
     <string name="guest_migration_title">نقل محادثات الضيف</string>
     <string name="guest_migration_confirm">حفظ ونقل محادثات الضيف إلى حسابي</string>
     <string name="guest_migration_discard">تجاهل وحذف محادثات الضيف</string>
+    <string name="login_approvals_channel_name">طلبات تسجيل الدخول وموافقات المطوّر</string>
+    <string name="login_gate_welcome_title">مرحباً بك في Sham AI</string>
+    <string name="login_gate_welcome_subtitle">الدخول إلى التطبيق محمي بنظام الموافقة الإدارية الشخصية من المطوّر الأساسي.</string>
+    <string name="login_gate_approval_notice">بعد تسجيل الدخول بحساب Google، يُرسل طلب موافقة تلقائياً إلى المطوّر ولا يُفتح التطبيق إلا بعد قبوله.</string>
+    <string name="login_gate_google_cta">تسجيل الدخول باستخدام Google</string>
+    <string name="login_gate_checking">جارٍ التحقق من حالة موافقة المطوّر…</string>
+    <string name="login_gate_pending_title">طلب تسجيل الدخول قيد انتظار موافقة المطوّر</string>
 </resources>

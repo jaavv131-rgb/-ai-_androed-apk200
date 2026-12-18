@@ -77,10 +77,12 @@ fun StudioExportDialog(
     onConfigChange: (ExportConfig) -> Unit,
     onStartExport: (ExportConfig) -> Unit,
     onShare: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onContinueInBackground: () -> Unit = onDismiss,
+    onCancelExport: () -> Unit = {}
 ) {
     AlertDialog(
-        onDismissRequest = { if (exportState !is VideoExportState.Exporting) onDismiss() },
+        onDismissRequest = { if (exportState is VideoExportState.Exporting) onContinueInBackground() else onDismiss() },
         containerColor = StudioThemeTokens.PanelBg,
         titleContentColor = StudioThemeTokens.AccentPrimary,
         textContentColor = ShamSilverBright,
@@ -134,6 +136,10 @@ fun StudioExportDialog(
                                 if (exportState.galleryUriString != null) {
                                     append("\n")
                                     append(st("✓ محفوظ في معرض الجهاز (Movies/ShamAI)", "✓ Saved to Gallery (Movies/ShamAI)"))
+                                }
+                                if (exportState.statusNote.isNotBlank()) {
+                                    append("\n\n")
+                                    append(exportState.statusNote)
                                 }
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -205,6 +211,29 @@ fun StudioExportDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(st("Smart HDR (تحسين النطاق الديناميكي)", "Smart HDR (Tone Boost)"), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text(
+                                    if (capabilities.supportsHdr10) {
+                                        st("تحسين تباين وإضاءة Smart HDR (مشفّر HDR10 موجود؛ الإخراج متوافق 8-bit MP4)", "Smart HDR tone boost (HDR10 codec present; compatible 8-bit MP4)")
+                                    } else {
+                                        st("الجهاز لا يدعم مشفّر 10-bit HDR10 — سيُطبّق تحسين Smart HDR على إخراج SDR", "No 10-bit HDR10 encoder — applies Smart HDR boost on SDR output")
+                                    },
+                                    fontSize = 10.sp,
+                                    color = ShamSilverMuted
+                                )
+                            }
+                            Switch(
+                                checked = config.smartHdr,
+                                onCheckedChange = { onConfigChange(config.copy(smartHdr = it)) },
+                                modifier = Modifier.testTag("export_smart_hdr_switch")
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,18 +279,32 @@ fun StudioExportDialog(
             }
         },
         confirmButton = {
-            if (exportState is VideoExportState.Idle || exportState is VideoExportState.Failed) {
-                Button(
-                    onClick = { onStartExport(config) },
-                    colors = ButtonDefaults.buttonColors(containerColor = StudioThemeTokens.AccentPrimary, contentColor = Color.Black),
-                    modifier = Modifier.testTag("export_start_btn")
-                ) { Text(st("بدء التصدير", "Export")) }
-            } else if (exportState is VideoExportState.Completed) {
-                TextButton(onClick = onDismiss) { Text(st("تم", "Done")) }
+            when (exportState) {
+                is VideoExportState.Idle, is VideoExportState.Failed -> {
+                    Button(
+                        onClick = { onStartExport(config) },
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioThemeTokens.AccentPrimary, contentColor = Color.Black),
+                        modifier = Modifier.testTag("export_start_btn")
+                    ) { Text(st("بدء التصدير", "Export")) }
+                }
+                is VideoExportState.Exporting -> {
+                    Button(
+                        onClick = onContinueInBackground,
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioThemeTokens.AccentPrimary, contentColor = Color.Black),
+                        modifier = Modifier.testTag("export_continue_bg_btn")
+                    ) { Text(st("متابعة في الخلفية", "Continue in Background")) }
+                }
+                is VideoExportState.Completed -> {
+                    TextButton(onClick = onDismiss) { Text(st("تم", "Done")) }
+                }
             }
         },
         dismissButton = {
-            if (exportState !is VideoExportState.Exporting) {
+            if (exportState is VideoExportState.Exporting) {
+                TextButton(onClick = onCancelExport, modifier = Modifier.testTag("export_cancel_btn")) {
+                    Text(st("إلغاء", "Cancel"), color = StudioThemeTokens.Danger)
+                }
+            } else {
                 TextButton(onClick = onDismiss) { Text(st("إغلاق", "Close")) }
             }
         }
@@ -365,7 +408,9 @@ fun StudioAddTextDialog(
     onAddManual: (String, TextAnimationStyle, String) -> Unit,
     onPickMediaForAutoCaptions: () -> Unit,
     onGenerateFromScript: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenTemplates: (() -> Unit)? = null,
+    onOpenFonts: (() -> Unit)? = null
 ) {
     val isEn = LocalStudioEnglish.current
     var mode by remember { mutableStateOf("manual") }
@@ -385,6 +430,22 @@ fun StudioAddTextDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = mode == "manual", onClick = { mode = "manual" }, label = { Text(st("يدوي", "Manual")) })
                     FilterChip(selected = mode == "auto", onClick = { mode = "auto" }, label = { Text(st("ترجمة تلقائية", "Auto")) })
+                }
+                if (onOpenTemplates != null || onOpenFonts != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (onOpenTemplates != null) {
+                            OutlinedButton(
+                                onClick = { onDismiss(); onOpenTemplates() },
+                                modifier = Modifier.weight(1f).testTag("add_text_open_templates_btn")
+                            ) { Text(st("قوالب (100)", "Templates (100)"), fontSize = 11.sp, maxLines = 1) }
+                        }
+                        if (onOpenFonts != null) {
+                            OutlinedButton(
+                                onClick = { onDismiss(); onOpenFonts() },
+                                modifier = Modifier.weight(1f).testTag("add_text_open_fonts_btn")
+                            ) { Text(st("الخطوط (28+)", "Fonts (28+)"), fontSize = 11.sp, maxLines = 1) }
+                        }
+                    }
                 }
                 if (mode == "manual") {
                     OutlinedTextField(
@@ -492,7 +553,9 @@ fun StudioStickersDialog(
 fun StudioAudioPickerDialog(
     onImportAudioFile: () -> Unit,
     onOpenSfxLibrary: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenTts: (() -> Unit)? = null,
+    onExtractFromClip: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -515,6 +578,22 @@ fun StudioAudioPickerDialog(
                 ) {
                     Icon(Icons.Outlined.GraphicEq, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                     Text(st("مكتبة المؤثرات الصوتية SFX", "Browse SFX Library"))
+                }
+                if (onOpenTts != null) {
+                    OutlinedButton(
+                        onClick = { onDismiss(); onOpenTts() },
+                        modifier = Modifier.fillMaxWidth().testTag("audio_picker_tts_btn")
+                    ) {
+                        Text(st("تحويل النص إلى كلام (TTS)", "Text-to-Speech (TTS)"))
+                    }
+                }
+                if (onExtractFromClip != null) {
+                    OutlinedButton(
+                        onClick = { onDismiss(); onExtractFromClip() },
+                        modifier = Modifier.fillMaxWidth().testTag("audio_picker_extract_btn")
+                    ) {
+                        Text(st("استخراج الصوت من المقطع المحدد", "Extract Audio from Clip"))
+                    }
                 }
             }
         },

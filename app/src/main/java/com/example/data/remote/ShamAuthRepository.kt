@@ -13,7 +13,8 @@ import kotlinx.coroutines.tasks.await
 data class GoogleAuthSignInResult(
     val uid: String,
     val isNewUser: Boolean,
-    val email: String?
+    val email: String?,
+    val approvalState: LoginApprovalUiState = LoginApprovalUiState.Pending(null)
 )
 
 class ShamAuthRepository(
@@ -24,18 +25,31 @@ class ShamAuthRepository(
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     private val contactsRepo by lazy { ShamContactsRepository(context, db, auth) }
+    private val loginApprovalRepo by lazy {
+        LoginApprovalRepository(
+            context = context,
+            governance = OwnerGovernanceRepository(context, db, auth),
+            db = db,
+            auth = auth
+        )
+    }
 
     suspend fun completeGoogleAuth(googleIdToken: String): Result<GoogleAuthSignInResult> {
         return try {
             val result = auth.signInWithCredential(GoogleAuthProvider.getCredential(googleIdToken, null)).await()
             val user = result.user ?: throw IllegalStateException("تعذر تسجيل الدخول عبر Google.")
             val isNewUser = result.additionalUserInfo?.isNewUser ?: false
-            contactsRepo.ensureProfileAndDirectoryBootstrapped().getOrThrow()
+            val approvalState = loginApprovalRepo.ensureLoginRequestAndFetchStatus()
+                .getOrElse { LoginApprovalUiState.Pending(null) }
+            if (approvalState is LoginApprovalUiState.Approved) {
+                runCatching { contactsRepo.ensureProfileAndDirectoryBootstrapped() }
+            }
             Result.success(
                 GoogleAuthSignInResult(
                     uid = user.uid,
                     isNewUser = isNewUser,
-                    email = user.email
+                    email = user.email,
+                    approvalState = approvalState
                 )
             )
         } catch (e: CancellationException) {

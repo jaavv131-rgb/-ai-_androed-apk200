@@ -18,10 +18,15 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.ShamDatabase
+import com.example.data.remote.COLLECTION_LOGIN_REQUESTS
 import com.example.data.remote.FirestoreSyncRepository
+import com.example.data.remote.LoginApprovalStatus
+import com.example.data.remote.isPlatformOwnerEmail
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
 class ShamAlarmReceiver : BroadcastReceiver() {
@@ -78,6 +83,19 @@ class ShamSyncWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val user = Firebase.auth.currentUser ?: return Result.success()
+        if (!isPlatformOwnerEmail(user.email, user.isEmailVerified)) {
+            val approved = runCatching {
+                val fs = FirebaseFirestore.getInstance(
+                    applicationContext.getString(R.string.firestore_database_id)
+                )
+                val snap = fs.collection(COLLECTION_LOGIN_REQUESTS)
+                    .document(user.uid)
+                    .get()
+                    .await()
+                snap.exists() && snap.getString("status") == LoginApprovalStatus.APPROVED.key
+            }.getOrDefault(false)
+            if (!approved) return Result.success()
+        }
         val db = ShamDatabase.getInstance(applicationContext)
         val dao = db.shamDao()
         val settings = SettingsDataStore(applicationContext).settingsFlow.first()

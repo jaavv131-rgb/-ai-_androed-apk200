@@ -68,6 +68,7 @@ import com.example.ui.theme.ShamSilverBright
 import com.example.ui.theme.ShamSilverMuted
 import com.example.video.AudioDspAndMixer
 import com.example.video.SpeedCurvePreset
+import com.example.video.VideoKeyframe
 import com.example.video.VideoProject
 import com.example.video.VideoTransitionType
 import com.example.viewmodel.TimelineSelection
@@ -243,6 +244,16 @@ fun StudioTimelineView(
                                             if (clip.keyframes.isNotEmpty()) Text("◆${clip.keyframes.size}", fontSize = 8.sp, color = StudioThemeTokens.Warning)
                                         }
                                     }
+                                    if (clip.keyframes.isNotEmpty()) {
+                                        KeyframeDiamondsOverlay(
+                                            keyframes = clip.keyframes,
+                                            durationMs = clip.effectiveDurationMs,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                                .height(12.dp)
+                                        )
+                                    }
                                     // Crisp CapCut-style left/right selection trim bars
                                     if (isSel) {
                                         Box(
@@ -339,6 +350,8 @@ fun StudioTimelineView(
                                     label = "PIP: ${pip.title}",
                                     bg = StudioThemeTokens.TrackPip,
                                     border = if (isSel) Color.White else StudioThemeTokens.TrackPipBorder,
+                                    keyframes = pip.keyframes,
+                                    durationMs = pip.effectiveDurationMs,
                                     modifier = Modifier.offset(x = left).width(w),
                                     onClick = { onSelect(TimelineSelection.Clip(pip.id, isPip = true)) }
                                 )
@@ -351,12 +364,15 @@ fun StudioTimelineView(
                         PositionedTrackRow(height = 28.dp, width = trackWidthDp) {
                             project.textOverlays.forEach { t ->
                                 val left = ((t.startMs / 1000f) * pxPerSecDp).dp
-                                val w = (((t.endMs - t.startMs).coerceAtLeast(300L) / 1000f) * pxPerSecDp).coerceAtLeast(44f).dp
+                                val dur = (t.endMs - t.startMs).coerceAtLeast(300L)
+                                val w = ((dur / 1000f) * pxPerSecDp).coerceAtLeast(44f).dp
                                 val isSel = selection is TimelineSelection.Text && selection.textId == t.id
                                 TrackPill(
                                     label = "T ${t.text}",
                                     bg = StudioThemeTokens.TrackText,
                                     border = if (isSel) Color.White else StudioThemeTokens.TrackTextBorder,
+                                    keyframes = t.keyframes,
+                                    durationMs = dur,
                                     modifier = Modifier.offset(x = left).width(w),
                                     onClick = { onSelect(TimelineSelection.Text(t.id)) }
                                 )
@@ -369,12 +385,15 @@ fun StudioTimelineView(
                         PositionedTrackRow(height = 26.dp, width = trackWidthDp) {
                             project.stickerOverlays.forEach { stItem ->
                                 val left = ((stItem.startMs / 1000f) * pxPerSecDp).dp
-                                val w = (((stItem.endMs - stItem.startMs).coerceAtLeast(300L) / 1000f) * pxPerSecDp).coerceAtLeast(40f).dp
+                                val dur = (stItem.endMs - stItem.startMs).coerceAtLeast(300L)
+                                val w = ((dur / 1000f) * pxPerSecDp).coerceAtLeast(40f).dp
                                 val isSel = selection is TimelineSelection.Sticker && selection.stickerId == stItem.id
                                 TrackPill(
                                     label = "${stItem.emojiOrSymbol} ${stItem.label}",
                                     bg = StudioThemeTokens.TrackSticker,
                                     border = if (isSel) Color.White else StudioThemeTokens.TrackStickerBorder,
+                                    keyframes = stItem.keyframes,
+                                    durationMs = dur,
                                     modifier = Modifier.offset(x = left).width(w),
                                     onClick = { onSelect(TimelineSelection.Sticker(stItem.id)) }
                                 )
@@ -547,30 +566,75 @@ private fun TrackPill(
     bg: Color,
     border: Color,
     hidden: Boolean = false,
+    keyframes: List<VideoKeyframe> = emptyList(),
+    durationMs: Long = 1000L,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
         modifier = modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
             .border(1.2.dp, border, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp)
     ) {
-        if (hidden) {
-            Icon(Icons.Outlined.VisibilityOff, contentDescription = null, tint = ShamSilverMuted, modifier = Modifier.size(11.dp))
-            Spacer(Modifier.width(3.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp)
+        ) {
+            if (hidden) {
+                Icon(Icons.Outlined.VisibilityOff, contentDescription = null, tint = ShamSilverMuted, modifier = Modifier.size(11.dp))
+                Spacer(Modifier.width(3.dp))
+            }
+            Text(
+                text = label,
+                fontSize = 9.sp,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall
+            )
         }
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall
-        )
+        if (keyframes.isNotEmpty()) {
+            KeyframeDiamondsOverlay(
+                keyframes = keyframes,
+                durationMs = durationMs,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyframeDiamondsOverlay(
+    keyframes: List<VideoKeyframe>,
+    durationMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val safeDur = durationMs.coerceAtLeast(100L).toFloat()
+    Canvas(modifier = modifier) {
+        val r = 4.dp.toPx().coerceAtMost(size.height * 0.45f)
+        val cy = size.height - r - 1.dp.toPx()
+        val diamondColor = Color(0xFFFFC107)
+        val strokeColor = Color(0xFF000000)
+        keyframes.forEach { kf ->
+            val frac = (kf.timeOffsetMs / safeDur).coerceIn(0f, 1f)
+            val cx = (frac * size.width).coerceIn(r, (size.width - r).coerceAtLeast(r))
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(cx, cy - r)
+                lineTo(cx + r, cy)
+                lineTo(cx, cy + r)
+                lineTo(cx - r, cy)
+                close()
+            }
+            drawPath(path, color = diamondColor)
+            drawPath(path, color = strokeColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+        }
     }
 }

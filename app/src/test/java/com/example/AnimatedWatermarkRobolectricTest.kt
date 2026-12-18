@@ -164,17 +164,17 @@ class AnimatedWatermarkRobolectricTest {
     @Test
     fun `SettingsDataStore and ExportConfig persist and preserve watermark toggle`(): Unit = runBlocking {
         val store = SettingsDataStore(context)
-        assertTrue(store.settingsFlow.first().exportWatermarkEnabled)
-
-        store.setExportWatermarkEnabled(false)
         assertFalse(store.settingsFlow.first().exportWatermarkEnabled)
 
         store.setExportWatermarkEnabled(true)
         assertTrue(store.settingsFlow.first().exportWatermarkEnabled)
 
-        val cfgOff = ExportConfig.fromPreset(ExportQualityPreset.FHD_1080P, includeWatermark = false)
-        assertFalse(cfgOff.includeWatermark)
-        val cfgOn = ExportConfig.fromPreset(ExportQualityPreset.FHD_1080P)
+        store.setExportWatermarkEnabled(false)
+        assertFalse(store.settingsFlow.first().exportWatermarkEnabled)
+
+        val cfgDefault = ExportConfig.fromPreset(ExportQualityPreset.FHD_1080P)
+        assertFalse(cfgDefault.includeWatermark)
+        val cfgOn = ExportConfig.fromPreset(ExportQualityPreset.FHD_1080P, includeWatermark = true)
         assertTrue(cfgOn.includeWatermark)
     }
 
@@ -227,7 +227,11 @@ class AnimatedWatermarkRobolectricTest {
         val container = ShamContainer(context)
         runBlocking { container.settingsStore.setExportWatermarkEnabled(true) }
         val vm = VideoEditorViewModel(container)
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (!vm.exportConfig.value.includeWatermark && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
 
         composeRule.setContent {
             ShamAITheme {

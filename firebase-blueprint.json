@@ -23,6 +23,16 @@
         "preferredModel": { "type": "string", "description": "Selected Sham model tier" },
         "merchantModeEnabled": { "type": "boolean", "description": "Whether merchant mode is enabled" },
         "fcmToken": { "type": "string", "description": "Optional Firebase Cloud Messaging registration token" },
+        "privateAccount": { "type": "boolean", "description": "Whether new followers require approval" },
+        "verified": { "type": "boolean", "description": "Blue badge verification state (Platform Owner controlled)" },
+        "verifiedMethod": { "type": "string", "enum": ["camera_request", "owner_direct"], "description": "How verification was granted" },
+        "verifiedAt": { "type": "string", "format": "date-time", "description": "Timestamp when badge was granted" },
+        "accountDisabled": { "type": "boolean", "description": "Temporarily disabled by Platform Owner" },
+        "disabledReason": { "type": "string", "description": "Reason for account disablement" },
+        "prioritySupport": { "type": "boolean", "description": "Priority support flag for verified accounts" },
+        "platformOwner": { "type": "boolean", "description": "True only for verified platform owner account" },
+        "followersCount": { "type": "integer", "description": "Followers count" },
+        "followingCount": { "type": "integer", "description": "Following count" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
@@ -175,6 +185,12 @@
         "searchableByPhone": { "type": "boolean" },
         "searchableByEmail": { "type": "boolean" },
         "lastSeenAt": { "type": "string", "format": "date-time" },
+        "privateAccount": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "verifiedMethod": { "type": "string", "enum": ["camera_request", "owner_direct"] },
+        "platformOwner": { "type": "boolean" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "lastSeenVisibility", "photoVisibility", "statusVisibility", "whoCanMessage", "whoCanAddToGroups", "updatedAt"]
@@ -267,7 +283,7 @@
         "trackingCode": { "type": "string" },
         "reporterId": { "type": "string" },
         "reporterName": { "type": "string" },
-        "targetType": { "type": "string", "enum": ["user", "chat", "message", "status", "media", "app_bug"] },
+        "targetType": { "type": "string", "enum": ["user", "chat", "message", "status", "media", "app_bug", "social_post"] },
         "targetId": { "type": "string" },
         "category": { "type": "string" },
         "description": { "type": "string" },
@@ -315,10 +331,13 @@
     },
     "AdminRole": {
       "title": "AdminRole",
-      "description": "Zero-trust admin role document provisioned server-side or via Firebase Console",
+      "description": "Zero-trust admin/moderator role document managed strictly by the Platform Owner",
       "type": "object",
       "properties": {
-        "role": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "moderator", "admin"] },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "grantedBy": { "type": "string" },
         "grantedAt": { "type": "string", "format": "date-time" }
       }
     },
@@ -349,6 +368,258 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "body", "severity", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration and 34 verified-account perk flags controlled by Platform Owner",
+      "type": "object",
+      "properties": {
+        "perkFlags": { "type": "object" },
+        "maintenanceMode": { "type": "boolean" },
+        "verificationRequestsEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Private live-camera blue-badge verification request visible only to submitter and Platform Owner",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "captureSource": { "type": "string", "enum": ["live_camera"] },
+        "selfieBase64": { "type": "string" },
+        "aiPassed": { "type": "boolean" },
+        "aiScore": { "type": "integer" },
+        "aiSummary": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "resubmit_requested"] },
+        "ownerNote": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "deleteAfter": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "captureSource", "selfieBase64", "status"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable append-only audit log of administrative and owner actions",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["owner", "moderator"] },
+        "action": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string" },
+        "result": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Social feed post with visibility, compressed image previews, pinning, and edit history",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "mediaBase64List": { "type": "array", "items": { "type": "string" } },
+        "mediaType": { "type": "string" },
+        "mediaLayout": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["public", "followers", "private"] },
+        "pinned": { "type": "boolean" },
+        "editHistory": { "type": "array", "items": { "type": "string" } },
+        "styleKey": { "type": "string" },
+        "linkUrl": { "type": "string" },
+        "contactLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "visibility", "text"]
+    },
+    "SocialComment": {
+      "title": "SocialComment",
+      "description": "Comment on a social post",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "parentCommentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "text"]
+    },
+    "FollowRecord": {
+      "title": "FollowRecord",
+      "description": "Follow edge stored at followerUid__targetUid",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string" },
+        "followerName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "status": { "type": "string", "enum": ["accepted", "pending"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerUid", "targetUid", "status"]
+    },
+    "InAppNotification": {
+      "title": "InAppNotification",
+      "description": "In-app notification stored under users/{userId}/notifications",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "targetId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "actorUid", "title", "body", "read"]
+    },
+    "VerifiedProfileConfig": {
+      "title": "VerifiedProfileConfig",
+      "description": "Custom profile perks configuration stored at users/{userId}/verified_profile/config",
+      "type": "object",
+      "properties": {
+        "backgroundPreset": { "type": "string" },
+        "coverPreset": { "type": "string" },
+        "avatarFrame": { "type": "string" },
+        "extendedBio": { "type": "string" },
+        "links": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SyncedProjectIndex": {
+      "title": "SyncedProjectIndex",
+      "description": "Metadata index of synced user projects readable by owner and Platform Owner (audit-logged)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "title": { "type": "string" },
+        "projectType": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid"]
+    },
+    "WebLinkCode": {
+      "title": "WebLinkCode",
+      "description": "Temporary single-use website-linking code stored strictly by SHA-256 hash (no plaintext code or email)",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerDisplayName": { "type": "string" },
+        "ownerPhotoUrl": { "type": "string" },
+        "codeHash": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "awaiting_consent", "consumed", "revoked"] },
+        "requiresConsent": { "type": "boolean" },
+        "claimedByUid": { "type": "string" },
+        "claimedDisplayName": { "type": "string" },
+        "claimedDeviceLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "consumedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ownerDisplayName", "codeHash", "status", "requiresConsent", "createdAt", "expiresAt"]
+    },
+    "LinkedWebSession": {
+      "title": "LinkedWebSession",
+      "description": "Active or revoked Sham AI website session linked to a user account",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "linkedUid": { "type": "string" },
+        "linkedDisplayName": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "codeHash": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "sameAccount": { "type": "boolean" },
+        "linkedAt": { "type": "string", "format": "date-time" },
+        "lastSyncAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sessionId", "linkedUid", "linkedDisplayName", "deviceLabel", "codeHash", "status", "sameAccount", "linkedAt", "lastSyncAt"]
+    },
+    "AiMemory": {
+      "title": "AiMemory",
+      "description": "Unified Sham AI account memory note synced between Android app and website",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memoryKey": { "type": "string" },
+        "summary": { "type": "string" },
+        "category": { "type": "string" },
+        "source": { "type": "string", "enum": ["app", "web", "auto"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memoryKey", "summary", "category", "source", "createdAt", "updatedAt"]
+    },
+    "SyncedFavorite": {
+      "title": "SyncedFavorite",
+      "description": "Owner-only synced favorite IDs list by category (fonts, effects, templates, places, chats)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["fonts", "effects", "templates", "places", "chats"] },
+        "itemIds": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemType", "itemIds", "updatedAt"]
+    },
+    "LoginApprovalRequest": {
+      "title": "LoginApprovalRequest",
+      "description": "Server-enforced admin login approval record keyed by Firebase Auth UID (created once as pending; reviewed/revoked strictly by Platform Owner)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID (matches document ID)" },
+        "displayName": { "type": "string", "description": "Google account display name (1-80 chars)" },
+        "email": { "type": "string", "description": "Verified Google account email (lowercase)" },
+        "emailVerified": { "type": "boolean", "description": "Whether Google account email is verified" },
+        "photoUrl": { "type": "string", "description": "Optional HTTPS Google profile photo URL" },
+        "deviceInfo": { "type": "string", "description": "Optional device/client label captured on initial request" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "revoked"], "description": "Current approval decision status" },
+        "reviewedBy": { "type": "string", "description": "Platform Owner UID who made the latest decision" },
+        "reviewedByEmail": { "type": "string", "description": "Platform Owner email who made the latest decision" },
+        "reviewedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest review decision" },
+        "revokedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when approval was revoked" },
+        "decisionNote": { "type": "string", "description": "Optional developer note/reason for rejection or revocation" },
+        "decisionCount": { "type": "integer", "description": "Total number of review decisions made on this request" },
+        "requestedAt": { "type": "string", "format": "date-time", "description": "Immutable server timestamp of initial login request" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest update" }
+      },
+      "required": ["userId", "displayName", "email", "emailVerified", "status", "requestedAt", "updatedAt"]
+    },
+    "LoginApprovalHistoryEvent": {
+      "title": "LoginApprovalHistoryEvent",
+      "description": "Immutable append-only audit event for a user's login approval decision history",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["approved", "rejected", "revoked", "re_approved"] },
+        "status": { "type": "string", "enum": ["approved", "rejected", "revoked"] },
+        "previousStatus": { "type": "string", "enum": ["pending", "approved", "rejected", "revoked"] },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the decision" }
+      },
+      "required": ["action", "status", "actorUid", "createdAt"]
     }
   },
   "firestore": {
@@ -435,6 +706,94 @@
     "/app_announcements/{annId}": {
       "schema": { "$ref": "#/entities/AppAnnouncement" },
       "description": "Admin-published announcements readable by signed-in users"
+    },
+    "/platform_settings/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform settings and verified-account perk toggles (global doc)"
+    },
+    "/verification_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Private live-camera verification requests (submitter and Platform Owner only)"
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable append-only administrative audit logs"
+    },
+    "/social_posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Social feed posts respecting public/followers/private visibility"
+    },
+    "/social_posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/SocialComment" },
+      "description": "Comments under a social post"
+    },
+    "/social_posts/{postId}/likes/{likeUid}": {
+      "schema": { "type": "object" },
+      "description": "Per-user like marker under a social post"
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/FollowRecord" },
+      "description": "Follow relationships and pending private-account requests"
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/InAppNotification" },
+      "description": "In-app notifications scoped to the recipient user"
+    },
+    "/users/{userId}/saved_posts/{postId}": {
+      "schema": { "type": "object" },
+      "description": "Owner-only saved/bookmarked post IDs"
+    },
+    "/users/{userId}/verified_profile/{docId}": {
+      "schema": { "$ref": "#/entities/VerifiedProfileConfig" },
+      "description": "Verified-account profile customization config (writable only while verified)"
+    },
+    "/users/{userId}/highlights/{highlightId}": {
+      "schema": { "type": "object" },
+      "description": "Circular story highlight collections displayed beneath the user profile bio"
+    },
+    "/social_stories/{storyId}": {
+      "schema": { "type": "object" },
+      "description": "24-hour ephemeral stories with viewerIds and emoji reactions"
+    },
+    "/social_reels/{reelId}": {
+      "schema": { "type": "object" },
+      "description": "Short-form reels with compressed preview thumbnail, metadata, and device-local video URI"
+    },
+    "/social_reels/{reelId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/SocialComment" },
+      "description": "Comments under a reel"
+    },
+    "/social_reels/{reelId}/likes/{likeUid}": {
+      "schema": { "type": "object" },
+      "description": "Per-user like marker under a reel"
+    },
+    "/user_projects_index/{projectId}": {
+      "schema": { "$ref": "#/entities/SyncedProjectIndex" },
+      "description": "Synced user project index (readable by owner and Platform Owner only)"
+    },
+    "/web_link_codes/{codeHash}": {
+      "schema": { "$ref": "#/entities/WebLinkCode" },
+      "description": "Temporary single-use website-linking codes keyed by SHA-256 hash"
+    },
+    "/users/{userId}/linked_web_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LinkedWebSession" },
+      "description": "Owner-only linked Sham AI website sessions"
+    },
+    "/users/{userId}/ai_memory/{memoryId}": {
+      "schema": { "$ref": "#/entities/AiMemory" },
+      "description": "Owner-only unified Sham AI memory items"
+    },
+    "/users/{userId}/synced_favorites/{favType}": {
+      "schema": { "$ref": "#/entities/SyncedFavorite" },
+      "description": "Owner-only synced favorites grouped by item type"
+    },
+    "/login_requests/{userId}": {
+      "schema": { "$ref": "#/entities/LoginApprovalRequest" },
+      "description": "Admin login approval gate keyed by UID (user may get own and create pending once; Platform Owner lists/reviews/revokes)"
+    },
+    "/login_requests/{userId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/LoginApprovalHistoryEvent" },
+      "description": "Immutable Platform Owner-only audit history of approve/reject/revoke actions for a login request"
     }
   }
 }

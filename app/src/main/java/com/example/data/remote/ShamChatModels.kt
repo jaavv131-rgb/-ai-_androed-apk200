@@ -17,6 +17,7 @@ data class ChatDirectoryProfileDto(
     val displayNameLower: String = "",
     val searchTokens: List<String> = emptyList(),
     val bio: String? = null,
+    val links: List<String> = emptyList(),
     val photoUrl: String? = null,
     val avatarBase64: String? = null,
     val lastSeenVisibility: String = "all", // all | contacts | nobody
@@ -28,6 +29,12 @@ data class ChatDirectoryProfileDto(
     val searchableByName: Boolean = true,
     val searchableByPhone: Boolean = false,
     val searchableByEmail: Boolean = true,
+    val verified: Boolean = false,
+    val verifiedMethod: String? = null,
+    val platformOwner: Boolean = false,
+    val privateAccount: Boolean = false,
+    val followersCount: Long = 0L,
+    val followingCount: Long = 0L,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

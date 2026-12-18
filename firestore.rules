@@ -10,24 +10,152 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function isPlatformOwner() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'jaavv131@gmail.com';
     }
 
-    function isAdmin() {
+    function isApprovedUser() {
       return isSignedIn() && (
+        isPlatformOwner() ||
+        (
+          exists(/databases/$(database)/documents/login_requests/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/login_requests/$(request.auth.uid)).data.status == 'approved'
+        )
+      );
+    }
+
+    function isOwner(userId) {
+      return isApprovedUser() && request.auth.uid == userId;
+    }
+
+    function isModerator() {
+      return isApprovedUser() && !isPlatformOwner() && (
         ('admin' in request.auth.token && request.auth.token.admin == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
+    function isAdmin() {
+      return isPlatformOwner() || isModerator();
+    }
+
     function isBanned() {
-      return isSignedIn() &&
+      return isSignedIn() && !isPlatformOwner() &&
         exists(/databases/$(database)/documents/banned_users/$(request.auth.uid));
+    }
+
+    function isTargetPlatformOwner(uid) {
+      return (exists(/databases/$(database)/documents/users/$(uid)) && (
+          get(/databases/$(database)/documents/users/$(uid)).data.get('platformOwner', false) == true ||
+          (
+            get(/databases/$(database)/documents/users/$(uid)).data.get('emailVerified', false) == true &&
+            get(/databases/$(database)/documents/users/$(uid)).data.get('email', '') is string &&
+            get(/databases/$(database)/documents/users/$(uid)).data.get('email', '').lower() == 'jaavv131@gmail.com'
+          )
+        )) ||
+        (exists(/databases/$(database)/documents/admins/$(uid)) &&
+          get(/databases/$(database)/documents/admins/$(uid)).data.get('role', '') == 'owner');
+    }
+
+    function isAcceptedFollower(targetUid) {
+      return isApprovedUser() &&
+        exists(/databases/$(database)/documents/follows/$(request.auth.uid + '__' + targetUid)) &&
+        get(/databases/$(database)/documents/follows/$(request.auth.uid + '__' + targetUid)).data.status == 'accepted';
+    }
+
+    function isVerifiedUser(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('verified', false) == true;
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidWebLinkCode(data, codeHash) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.ownerDisplayName is string && data.ownerDisplayName.size() >= 1 && data.ownerDisplayName.size() <= 80 &&
+             (!('ownerPhotoUrl' in data) || data.ownerPhotoUrl == null || (data.ownerPhotoUrl is string && data.ownerPhotoUrl.size() >= 1 && data.ownerPhotoUrl.size() <= 500)) &&
+             !('ownerEmail' in data) &&
+             !('plaintextCode' in data) &&
+             !('code' in data) &&
+             data.codeHash is string && data.codeHash == codeHash && isValidSha256(data.codeHash) &&
+             data.status is string && data.status in ['pending', 'awaiting_consent', 'consumed', 'revoked'] &&
+             data.requiresConsent is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.expiresAt is timestamp &&
+             (!('updatedAt' in data) || data.updatedAt == null || (data.updatedAt is timestamp && data.updatedAt <= request.time)) &&
+             (!('claimedByUid' in data) || data.claimedByUid == null || (data.claimedByUid is string && data.claimedByUid.size() >= 1 && data.claimedByUid.size() <= 128)) &&
+             (!('claimedDisplayName' in data) || data.claimedDisplayName == null || (data.claimedDisplayName is string && data.claimedDisplayName.size() >= 1 && data.claimedDisplayName.size() <= 80)) &&
+             (!('claimedDeviceLabel' in data) || data.claimedDeviceLabel == null || (data.claimedDeviceLabel is string && data.claimedDeviceLabel.size() >= 1 && data.claimedDeviceLabel.size() <= 100)) &&
+             (!('consumedAt' in data) || data.consumedAt == null || (data.consumedAt is timestamp && data.consumedAt <= request.time));
+    }
+
+    function isValidLinkedWebSession(data, userId, sessionId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.sessionId is string && data.sessionId == sessionId && data.sessionId.size() <= 128 &&
+             data.linkedUid is string && data.linkedUid.size() >= 1 && data.linkedUid.size() <= 128 &&
+             data.linkedDisplayName is string && data.linkedDisplayName.size() >= 1 && data.linkedDisplayName.size() <= 80 &&
+             data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 100 &&
+             data.codeHash is string && isValidSha256(data.codeHash) &&
+             data.status is string && data.status in ['active', 'revoked'] &&
+             data.sameAccount is bool &&
+             data.linkedAt is timestamp && data.linkedAt <= request.time &&
+             data.lastSyncAt is timestamp && data.lastSyncAt <= request.time &&
+             (!('revokedAt' in data) || data.revokedAt == null || (data.revokedAt is timestamp && data.revokedAt <= request.time));
+    }
+
+    function isValidAiMemory(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.memoryKey is string && data.memoryKey.size() >= 1 && data.memoryKey.size() <= 80 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.source is string && data.source in ['app', 'web', 'auto'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedFavorite(data, userId, favType) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.itemType is string && data.itemType == favType && data.itemType in ['fonts', 'effects', 'templates', 'places', 'chats'] &&
+             data.itemIds is list && data.itemIds.size() <= 200 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLoginRequest(data, userId) {
+      return data.userId is string && data.userId == userId && isValidId(data.userId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.emailVerified is bool &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() >= 1 && data.photoUrl.size() <= 500 && data.photoUrl.matches('^https://.*'))) &&
+             (!('deviceInfo' in data) || (data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 100)) &&
+             data.status is string && data.status in ['pending', 'approved', 'rejected', 'revoked'] &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() >= 1 && data.reviewedBy.size() <= 128)) &&
+             (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() >= 3 && data.reviewedByEmail.size() <= 120)) &&
+             (!('reviewedAt' in data) || (data.reviewedAt is timestamp && data.reviewedAt <= request.time)) &&
+             (!('revokedAt' in data) || (data.revokedAt is timestamp && data.revokedAt <= request.time)) &&
+             (!('decisionNote' in data) || (data.decisionNote is string && data.decisionNote.size() <= 500)) &&
+             (!('decisionCount' in data) || (data.decisionCount is int && data.decisionCount >= 0 && data.decisionCount <= 10000)) &&
+             data.requestedAt is timestamp && data.requestedAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLoginApprovalHistoryEvent(data) {
+      return data.action is string && data.action in ['approved', 're_approved', 'rejected', 'revoked'] &&
+             data.status is string && data.status in ['approved', 'rejected', 'revoked'] &&
+             (!('previousStatus' in data) || (data.previousStatus is string && data.previousStatus in ['pending', 'approved', 'rejected', 'revoked'])) &&
+             data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+             (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function incoming() {
@@ -59,12 +187,25 @@ service cloud.firestore {
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
              (!('emailVerified' in data) || (data.emailVerified is bool && (!data.emailVerified || (request.auth.token.email_verified == true && 'email' in data && request.auth.token.email.lower() == data.email.lower())))) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 460000)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
+             (!('links' in data) || (data.links is list && data.links.size() <= 8)) &&
              (!('phoneCountryCode' in data) || (data.phoneCountryCode is string && data.phoneCountryCode.size() <= 10)) &&
              (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 24)) &&
              (!('phoneVerified' in data) || (data.phoneVerified is bool && !data.phoneVerified)) &&
              (!('minSessionEpoch' in data) || (data.minSessionEpoch is int && data.minSessionEpoch >= 0 && data.minSessionEpoch <= 1000000000)) &&
              (!('hideNotificationPreview' in data) || data.hideNotificationPreview is bool) &&
              (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (!('privateAccount' in data) || data.privateAccount is bool) &&
+             (!('verified' in data) || data.verified is bool) &&
+             (!('verifiedMethod' in data) || data.verifiedMethod == null || (data.verifiedMethod is string && data.verifiedMethod in ['camera_request', 'owner_direct'])) &&
+             (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp) &&
+             (!('accountDisabled' in data) || data.accountDisabled is bool) &&
+             (!('disabledReason' in data) || data.disabledReason == null || (data.disabledReason is string && data.disabledReason.size() <= 500)) &&
+             (!('prioritySupport' in data) || data.prioritySupport is bool) &&
+             (!('platformOwner' in data) || data.platformOwner is bool) &&
+             (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0)) &&
+             (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0)) &&
              data.fontFamilyKey is string && data.fontFamilyKey.size() >= 1 && data.fontFamilyKey.size() <= 40 &&
              data.fontScale is number && data.fontScale >= 0.8 && data.fontScale <= 1.6 &&
              data.fontWeightLevel is int && data.fontWeightLevel >= 300 && data.fontWeightLevel <= 800 &&
@@ -147,7 +288,8 @@ service cloud.firestore {
              !('phoneCountryCode' in data) &&
              (!('displayNameLower' in data) || (data.displayNameLower is string && data.displayNameLower.size() <= 80)) &&
              (!('searchTokens' in data) || (data.searchTokens is list && data.searchTokens.size() <= 20)) &&
-             (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
+             (!('links' in data) || (data.links is list && data.links.size() <= 8)) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
              (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 460000)) &&
              isValidVisibility(data.lastSeenVisibility) &&
@@ -160,6 +302,12 @@ service cloud.firestore {
              (!('searchableByPhone' in data) || data.searchableByPhone is bool) &&
              (!('searchableByEmail' in data) || data.searchableByEmail is bool) &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
+             (!('privateAccount' in data) || data.privateAccount is bool) &&
+             (!('verified' in data) || data.verified is bool) &&
+             (!('verifiedMethod' in data) || data.verifiedMethod == null || (data.verifiedMethod is string && data.verifiedMethod in ['camera_request', 'owner_direct'])) &&
+             (!('platformOwner' in data) || data.platformOwner is bool) &&
+             (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0)) &&
+             (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -221,18 +369,31 @@ service cloud.firestore {
       allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
       allow list: if isAdmin() && request.query.limit <= 100;
 
-      allow create: if isOwner(userId) &&
+      allow create: if (
+                       isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'fontFamilyKey', 'fontScale', 'fontWeightLevel', 'preferredModel', 'merchantModeEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'usernameLower', 'email', 'emailVerified', 'photoUrl', 'phoneCountryCode', 'phoneNumber', 'phoneVerified', 'minSessionEpoch', 'hideNotificationPreview', 'fcmToken', 'fontFamilyKey', 'fontScale', 'fontWeightLevel', 'preferredModel', 'merchantModeEnabled', 'createdAt', 'updatedAt']) &&
-                       isValidUserProfile(incoming());
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'usernameLower', 'email', 'emailVerified', 'photoUrl', 'avatarBase64', 'bio', 'links', 'phoneCountryCode', 'phoneNumber', 'phoneVerified', 'minSessionEpoch', 'hideNotificationPreview', 'fcmToken', 'privateAccount', 'platformOwner', 'fontFamilyKey', 'fontScale', 'fontWeightLevel', 'preferredModel', 'merchantModeEnabled', 'createdAt', 'updatedAt']) &&
+                       (!('platformOwner' in incoming()) || !incoming().platformOwner || isPlatformOwner()) &&
+                       isValidUserProfile(incoming())
+                     ) || (
+                       isPlatformOwner() &&
+                       isValidId(userId) &&
+                       incoming().keys().hasOnly(['platformOwner', 'verified', 'verifiedMethod', 'verifiedAt', 'accountDisabled', 'disabledReason', 'minSessionEpoch', 'prioritySupport', 'updatedAt'])
+                     );
 
-      allow update: if isOwner(userId) &&
+      allow update: if (
+                       isOwner(userId) &&
                        isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'usernameLower', 'email', 'emailVerified', 'photoUrl', 'phoneCountryCode', 'phoneNumber', 'phoneVerified', 'minSessionEpoch', 'hideNotificationPreview', 'fcmToken', 'fontFamilyKey', 'fontScale', 'fontWeightLevel', 'preferredModel', 'merchantModeEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'usernameLower', 'email', 'emailVerified', 'photoUrl', 'avatarBase64', 'bio', 'links', 'phoneCountryCode', 'phoneNumber', 'phoneVerified', 'minSessionEpoch', 'hideNotificationPreview', 'fcmToken', 'privateAccount', 'fontFamilyKey', 'fontScale', 'fontWeightLevel', 'preferredModel', 'merchantModeEnabled', 'updatedAt'])
+                     ) || (
+                       isPlatformOwner() &&
+                       isValidId(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['platformOwner', 'verified', 'verifiedMethod', 'verifiedAt', 'accountDisabled', 'disabledReason', 'minSessionEpoch', 'prioritySupport', 'updatedAt'])
+                     );
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -330,20 +491,111 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(recordId);
       }
+
+      match /notifications/{notifId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isApprovedUser() && !isBanned() &&
+                         isValidId(notifId) &&
+                         incoming().actorUid == request.auth.uid &&
+                         incoming().recipientUid == userId &&
+                         incoming().title is string && incoming().title.size() <= 160 &&
+                         incoming().body is string && incoming().body.size() <= 500 &&
+                         incoming().read == false;
+        allow update: if isOwner(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                         incoming().read is bool;
+      }
+
+      match /saved_posts/{postId} {
+        allow get, list, create, update, delete: if isOwner(userId);
+      }
+
+      match /verified_profile/{docId} {
+        allow get: if isApprovedUser();
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isVerifiedUser(userId) && docId == 'config';
+        allow delete: if isOwner(userId);
+      }
+
+      match /highlights/{highlightId} {
+        allow get, list: if isApprovedUser();
+        allow create, update: if isOwner(userId) && !isBanned() &&
+                                 isValidId(highlightId) &&
+                                 incoming().ownerId == userId &&
+                                 incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 60 &&
+                                 (!('coverBase64' in incoming()) || (incoming().coverBase64 is string && incoming().coverBase64.size() <= 240000));
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      match /linked_web_sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && !isBanned() &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['userId', 'sessionId', 'linkedUid', 'linkedDisplayName', 'deviceLabel', 'codeHash', 'status', 'sameAccount', 'linkedAt', 'lastSyncAt']) &&
+                         incoming().keys().hasOnly(['userId', 'sessionId', 'linkedUid', 'linkedDisplayName', 'deviceLabel', 'codeHash', 'status', 'sameAccount', 'linkedAt', 'lastSyncAt', 'revokedAt']) &&
+                         isValidLinkedWebSession(incoming(), userId, sessionId);
+        allow update: if isApprovedUser() &&
+                         isValidLinkedWebSession(incoming(), userId, sessionId) &&
+                         isOwner(userId) && !isBanned() &&
+                         isValidId(sessionId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().sessionId == existing().sessionId &&
+                         incoming().linkedUid == existing().linkedUid &&
+                         incoming().codeHash == existing().codeHash &&
+                         incoming().linkedAt == existing().linkedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['linkedDisplayName', 'deviceLabel', 'status', 'lastSyncAt', 'revokedAt']);
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      match /ai_memory/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && !isBanned() &&
+                         isValidId(memoryId) &&
+                         incoming().keys().hasAll(['userId', 'memoryKey', 'summary', 'category', 'source', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'memoryKey', 'summary', 'category', 'source', 'createdAt', 'updatedAt']) &&
+                         isValidAiMemory(incoming(), userId);
+        allow update: if isApprovedUser() &&
+                         isValidAiMemory(incoming(), userId) &&
+                         isOwner(userId) && !isBanned() &&
+                         isValidId(memoryId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memoryKey', 'summary', 'category', 'source', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      match /synced_favorites/{favType} {
+        allow get: if isOwner(userId) && favType in ['fonts', 'effects', 'templates', 'places', 'chats'];
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && !isBanned() &&
+                         favType in ['fonts', 'effects', 'templates', 'places', 'chats'] &&
+                         incoming().keys().hasAll(['userId', 'itemType', 'itemIds', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'itemType', 'itemIds', 'updatedAt']) &&
+                         isValidSyncedFavorite(incoming(), userId, favType);
+        allow update: if isApprovedUser() &&
+                         isValidSyncedFavorite(incoming(), userId, favType) &&
+                         isOwner(userId) && !isBanned() &&
+                         incoming().userId == existing().userId &&
+                         incoming().itemType == existing().itemType &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['itemIds', 'updatedAt']);
+        allow delete: if isOwner(userId) && favType in ['fonts', 'effects', 'templates', 'places', 'chats'];
+      }
     }
 
     // --- Privacy-Preserving Email, Phone & Username Hash Lookups (Anti-Duplicate Ownership) ---
     match /email_lookup/{emailHash} {
-      allow get: if isSignedIn() && isValidId(emailHash);
+      allow get: if isApprovedUser() && isValidId(emailHash);
       allow list: if false;
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        isValidId(emailHash) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'updatedAt']) &&
                        incoming().userId == request.auth.uid &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow update: if isSignedIn() &&
+      allow update: if isApprovedUser() &&
                        isValidId(emailHash) &&
                        existing().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
@@ -351,20 +603,20 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+      allow delete: if isApprovedUser() && existing().userId == request.auth.uid;
     }
 
     match /phone_lookup/{phoneHash} {
-      allow get: if isSignedIn() && isValidId(phoneHash);
+      allow get: if isApprovedUser() && isValidId(phoneHash);
       allow list: if false;
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        isValidId(phoneHash) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'updatedAt']) &&
                        incoming().userId == request.auth.uid &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow update: if isSignedIn() &&
+      allow update: if isApprovedUser() &&
                        isValidId(phoneHash) &&
                        existing().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
@@ -372,13 +624,13 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+      allow delete: if isApprovedUser() && existing().userId == request.auth.uid;
     }
 
     match /username_lookup/{usernameHash} {
-      allow get: if isSignedIn() && isValidId(usernameHash);
+      allow get: if isApprovedUser() && isValidId(usernameHash);
       allow list: if false;
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        isValidId(usernameHash) &&
                        incoming().keys().hasAll(['userId', 'usernameLower', 'displayName', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'usernameLower', 'displayName', 'updatedAt']) &&
@@ -386,7 +638,7 @@ service cloud.firestore {
                        isValidUsernameLowerStr(incoming().usernameLower) &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow update: if isSignedIn() &&
+      allow update: if isApprovedUser() &&
                        isValidId(usernameHash) &&
                        existing().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'usernameLower', 'displayName', 'updatedAt']) &&
@@ -396,32 +648,50 @@ service cloud.firestore {
                        isValidUsernameLowerStr(incoming().usernameLower) &&
                        incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
-      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+      allow delete: if isApprovedUser() && existing().userId == request.auth.uid;
     }
 
     // --- PII-Free Sham Chat Directory & Privacy ---
     match /chat_directory/{userId} {
-      allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && ((isAdmin() && request.query.limit <= 100) || request.query.limit <= 20);
+      allow get: if isApprovedUser() && isValidId(userId);
+      allow list: if isApprovedUser() && ((isAdmin() && request.query.limit <= 100) || request.query.limit <= 20);
 
-      allow create: if isOwner(userId) &&
+      allow create: if (
+                       isOwner(userId) &&
                        !isBanned() &&
                        isValidId(userId) &&
-                       isValidChatDirectory(incoming(), userId);
+                       !incoming().get('verified', false) &&
+                       !incoming().get('platformOwner', false) &&
+                       incoming().get('verifiedMethod', null) == null &&
+                       incoming().get('followersCount', 0) == 0 &&
+                       incoming().get('followingCount', 0) == 0 &&
+                       isValidChatDirectory(incoming(), userId)
+                     ) || (
+                       isPlatformOwner() &&
+                       isValidId(userId) &&
+                       incoming().keys().hasOnly(['verified', 'verifiedMethod', 'platformOwner', 'updatedAt'])
+                     );
 
-      allow update: if isOwner(userId) &&
+      allow update: if (
+                       isOwner(userId) &&
                        !isBanned() &&
                        isValidId(userId) &&
                        isValidChatDirectory(incoming(), userId) &&
-                       incoming().userId == existing().userId;
+                       incoming().userId == existing().userId &&
+                       !incoming().diff(existing()).affectedKeys().hasAny(['verified', 'verifiedMethod', 'platformOwner', 'followersCount', 'followingCount'])
+                     ) || (
+                       isPlatformOwner() &&
+                       isValidId(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'verifiedMethod', 'platformOwner', 'updatedAt'])
+                     );
 
       allow delete: if isOwner(userId);
     }
 
     // --- Silent Block Registry (blocked user cannot inspect or be notified) ---
     match /blocks/{blockId} {
-      allow get, list: if isSignedIn() && existing().blockerUid == request.auth.uid;
-      allow create: if isSignedIn() &&
+      allow get, list: if isApprovedUser() && existing().blockerUid == request.auth.uid;
+      allow create: if isApprovedUser() &&
                        isValidId(blockId) &&
                        incoming().keys().hasAll(['blockerUid', 'blockedUid', 'blockedName', 'createdAt']) &&
                        incoming().keys().hasOnly(['blockerUid', 'blockedUid', 'blockedName', 'createdAt']) &&
@@ -431,14 +701,14 @@ service cloud.firestore {
                        incoming().blockedName is string && incoming().blockedName.size() >= 1 && incoming().blockedName.size() <= 80 &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
       allow update: if false;
-      allow delete: if isSignedIn() && existing().blockerUid == request.auth.uid;
+      allow delete: if isApprovedUser() && existing().blockerUid == request.auth.uid;
     }
 
     // --- Sham Chat Threads & Messages ---
     match /sham_chats/{chatId} {
-      allow get, list: if isSignedIn() && request.auth.uid in existing().participantIds;
+      allow get, list: if isApprovedUser() && request.auth.uid in existing().participantIds;
 
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        !isBanned() &&
                        isValidId(chatId) &&
                        request.auth.uid in incoming().participantIds &&
@@ -456,7 +726,7 @@ service cloud.firestore {
                          )
                        );
 
-      allow update: if isSignedIn() &&
+      allow update: if isApprovedUser() &&
                        !isBanned() &&
                        isValidId(chatId) &&
                        request.auth.uid in existing().participantIds &&
@@ -471,13 +741,13 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && request.auth.uid in existing().adminIds;
+      allow delete: if isApprovedUser() && request.auth.uid in existing().adminIds;
 
       match /messages/{messageId} {
-        allow get, list: if isSignedIn() &&
+        allow get, list: if isApprovedUser() &&
           request.auth.uid in get(/databases/$(database)/documents/sham_chats/$(chatId)).data.participantIds;
 
-        allow create: if isSignedIn() &&
+        allow create: if isApprovedUser() &&
                          !isBanned() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
@@ -492,7 +762,7 @@ service cloud.firestore {
                            )
                          );
 
-        allow update: if isSignedIn() &&
+        allow update: if isApprovedUser() &&
                          !isBanned() &&
                          isValidShamChatMessage(incoming(), chatId) &&
                          incoming().chatId == existing().chatId &&
@@ -504,13 +774,13 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['deliveredTo', 'readBy', 'reactions', 'updatedAt'])
                          );
 
-        allow delete: if isSignedIn() && existing().senderId == request.auth.uid;
+        allow delete: if isApprovedUser() && existing().senderId == request.auth.uid;
       }
     }
 
     // --- 24h Sham Statuses (no public feed/comments; Admin can moderate) ---
     match /sham_statuses/{statusId} {
-      allow get: if isSignedIn() && (
+      allow get: if isApprovedUser() && (
         isAdmin() ||
         existing().ownerId == request.auth.uid ||
         (
@@ -527,7 +797,7 @@ service cloud.firestore {
         )
       );
 
-      allow list: if isSignedIn() && (
+      allow list: if isApprovedUser() && (
         isAdmin() ||
         existing().ownerId == request.auth.uid ||
         (
@@ -536,13 +806,13 @@ service cloud.firestore {
         )
       );
 
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        !isBanned() &&
                        isValidId(statusId) &&
                        incoming().ownerId == request.auth.uid &&
                        isValidShamStatus(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if isApprovedUser() &&
                        !isBanned() &&
                        isValidId(statusId) &&
                        isValidShamStatus(incoming()) &&
@@ -553,19 +823,19 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'viewerNames'])
                        );
 
-      allow delete: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isApprovedUser() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     // --- Safety & Technical Reports (Owner read/create; Admin moderation) ---
     match /reports/{reportId} {
-      allow get, list: if isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+      allow get, list: if isApprovedUser() && (existing().reporterId == request.auth.uid || isAdmin());
 
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        isValidId(reportId) &&
                        incoming().reporterId == request.auth.uid &&
                        incoming().reporterName is string && incoming().reporterName.size() >= 1 && incoming().reporterName.size() <= 80 &&
                        incoming().trackingCode is string && incoming().trackingCode.size() >= 4 && incoming().trackingCode.size() <= 32 &&
-                       incoming().targetType in ['user', 'chat', 'message', 'status', 'media', 'app_bug'] &&
+                       incoming().targetType in ['user', 'chat', 'message', 'status', 'media', 'app_bug', 'social_post', 'story', 'reel'] &&
                        incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 160 &&
                        incoming().category is string && incoming().category.size() >= 1 && incoming().category.size() <= 60 &&
                        incoming().description is string && incoming().description.size() >= 3 && incoming().description.size() <= 3000 &&
@@ -588,9 +858,9 @@ service cloud.firestore {
 
     // --- Technical Support Tickets & Replies (Owner-scoped + Admin moderation) ---
     match /support_tickets/{ticketId} {
-      allow get, list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow get, list: if isApprovedUser() && (existing().userId == request.auth.uid || isAdmin());
 
-      allow create: if isSignedIn() &&
+      allow create: if isApprovedUser() &&
                        isValidId(ticketId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 80 &&
@@ -605,7 +875,7 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       allow update: if (
-                       isSignedIn() &&
+                       isApprovedUser() &&
                        existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
@@ -626,12 +896,12 @@ service cloud.firestore {
       allow delete: if false;
 
       match /replies/{replyId} {
-        allow get, list: if isSignedIn() && (
+        allow get, list: if isApprovedUser() && (
           isAdmin() ||
           get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.userId == request.auth.uid
         );
 
-        allow create: if isSignedIn() &&
+        allow create: if isApprovedUser() &&
                          isValidId(replyId) &&
                          incoming().ticketId == ticketId &&
                          incoming().senderId == request.auth.uid &&
@@ -652,19 +922,24 @@ service cloud.firestore {
       }
     }
 
-    // --- Zero-Trust Admin Roles (Provisioned via Firebase Console / Admin SDK only) ---
+    // --- Zero-Trust Admin Roles (Owner-managed; Moderators/Users cannot read others or self-promote) ---
     match /admins/{adminUid} {
-      allow get: if isOwner(adminUid) && isValidId(adminUid);
-      allow list, create, update, delete: if false;
+      allow get: if (isOwner(adminUid) || isPlatformOwner()) && isValidId(adminUid);
+      allow list: if isPlatformOwner();
+      allow create, update: if isPlatformOwner() &&
+                               isValidId(adminUid) &&
+                               (adminUid == request.auth.uid || incoming().get('role', '') == 'moderator');
+      allow delete: if isPlatformOwner() && isValidId(adminUid);
     }
 
-    // --- Banned Users Registry (Admin-managed; target user may read own ban status) ---
+    // --- Banned Users Registry (Admin-managed; Platform Owner is immune to bans) ---
     match /banned_users/{targetUid} {
       allow get: if (isOwner(targetUid) || isAdmin()) && isValidId(targetUid);
       allow list: if isAdmin();
       allow create, update: if isAdmin() &&
                                isValidId(targetUid) &&
                                targetUid != request.auth.uid &&
+                               !isTargetPlatformOwner(targetUid) &&
                                incoming().keys().hasAll(['targetUid', 'displayName', 'reason', 'bannedBy', 'createdAt']) &&
                                incoming().keys().hasOnly(['targetUid', 'displayName', 'reason', 'bannedBy', 'createdAt']) &&
                                incoming().targetUid == targetUid &&
@@ -672,12 +947,12 @@ service cloud.firestore {
                                incoming().reason is string && incoming().reason.size() >= 1 && incoming().reason.size() <= 500 &&
                                incoming().bannedBy == request.auth.uid &&
                                incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow delete: if isAdmin() && isValidId(targetUid);
+      allow delete: if isAdmin() && isValidId(targetUid) && (!isTargetPlatformOwner(targetUid) || isPlatformOwner());
     }
 
     // --- Official App Announcements (Signed-in read; Admin-managed write) ---
     match /app_announcements/{annId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isApprovedUser();
       allow create: if isAdmin() &&
                        isValidId(annId) &&
                        incoming().keys().hasAll(['title', 'body', 'severity', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
@@ -697,6 +972,313 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'title', 'body', 'severity', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(annId);
+    }
+
+    // --- Global Platform Settings & Verified Perk Toggles (Owner write; signed-in get global) ---
+    match /platform_settings/{docId} {
+      allow get: if isApprovedUser() && docId == 'global';
+      allow list: if false;
+      allow create, update, delete: if isPlatformOwner() && docId == 'global';
+    }
+
+    // --- Private Live-Camera Blue-Badge Verification Requests (Submitter & Platform Owner ONLY) ---
+    match /verification_requests/{reqId} {
+      allow get: if isApprovedUser() && (existing().userId == request.auth.uid || isPlatformOwner());
+      allow list: if isPlatformOwner() || (isApprovedUser() && existing().userId == request.auth.uid);
+      allow create: if isApprovedUser() && !isBanned() &&
+                       isValidId(reqId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().captureSource == 'live_camera' &&
+                       incoming().selfieBase64 is string &&
+                       incoming().selfieBase64.size() > 0 &&
+                       incoming().selfieBase64.size() <= 460000;
+      allow update: if isPlatformOwner();
+      allow delete: if isPlatformOwner() || (isApprovedUser() && existing().userId == request.auth.uid);
+    }
+
+    // --- Immutable Admin Audit Logs ---
+    match /admin_audit_logs/{logId} {
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().action is string && incoming().action.size() >= 1 && incoming().action.size() <= 80;
+      allow get, list: if isPlatformOwner() || (isModerator() && existing().actorUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    // --- Social Network Posts, Comments & Likes ---
+    match /social_posts/{postId} {
+      allow get, list: if isApprovedUser() && (
+        existing().visibility == 'public' ||
+        existing().authorId == request.auth.uid ||
+        isPlatformOwner() ||
+        (existing().visibility == 'followers' && isAcceptedFollower(existing().authorId))
+      );
+      allow create: if isApprovedUser() && !isBanned() &&
+                       isValidId(postId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().visibility in ['public', 'followers', 'private'] &&
+                       incoming().text is string && incoming().text.size() <= 4000 &&
+                       (!incoming().get('authorVerified', false) || isVerifiedUser(request.auth.uid)) &&
+                       (!incoming().get('pinned', false) || isVerifiedUser(request.auth.uid));
+      allow update: if isApprovedUser() && !isBanned() && (
+                       (
+                         existing().authorId == request.auth.uid &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'visibility', 'pinned', 'editHistory', 'styleKey', 'linkUrl', 'contactLabel', 'mediaLayout', 'hashtags', 'mentions', 'scheduledAt', 'updatedAt']) &&
+                         (!('text' in incoming().diff(existing()).affectedKeys()) || (incoming().text is string && incoming().text.size() <= 4000)) &&
+                         (!('visibility' in incoming().diff(existing()).affectedKeys()) || incoming().visibility in ['public', 'followers', 'private']) &&
+                         (!('pinned' in incoming().diff(existing()).affectedKeys()) || !incoming().pinned || isVerifiedUser(request.auth.uid))
+                       ) || (
+                         (existing().visibility == 'public' || existing().authorId == request.auth.uid || isAdmin() || (existing().visibility == 'followers' && isAcceptedFollower(existing().authorId))) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount']) &&
+                         incoming().viewsCount is int &&
+                         incoming().viewsCount == existing().get('viewsCount', 0) + 1
+                       )
+                     );
+      allow delete: if isPlatformOwner() ||
+                       (isModerator() && existing().visibility == 'public') ||
+                       (isApprovedUser() && existing().authorId == request.auth.uid);
+
+      match /comments/{commentId} {
+        allow get, list: if isApprovedUser() && (
+          get(/databases/$(database)/documents/social_posts/$(postId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/social_posts/$(postId)).data.authorId == request.auth.uid ||
+          isPlatformOwner() ||
+          (
+            get(/databases/$(database)/documents/social_posts/$(postId)).data.visibility == 'followers' &&
+            isAcceptedFollower(get(/databases/$(database)/documents/social_posts/$(postId)).data.authorId)
+          )
+        );
+        allow create: if isApprovedUser() && !isBanned() &&
+                         isValidId(commentId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1500 &&
+                         (!incoming().get('authorVerified', false) || isVerifiedUser(request.auth.uid));
+        allow update: if false;
+        allow delete: if isAdmin() || (isApprovedUser() && existing().authorId == request.auth.uid);
+      }
+
+      match /likes/{likeUid} {
+        allow get, list: if isApprovedUser();
+        allow create, update, delete: if isApprovedUser() && !isBanned() && likeUid == request.auth.uid;
+      }
+    }
+
+    // --- Follow Edges & Private-Account Follow Requests ---
+    match /follows/{followId} {
+      allow get, list: if isApprovedUser() && (
+        existing().followerUid == request.auth.uid ||
+        existing().targetUid == request.auth.uid ||
+        isPlatformOwner()
+      );
+      allow create: if isApprovedUser() && !isBanned() &&
+                       isValidId(followId) &&
+                       followId == (request.auth.uid + '__' + incoming().targetUid) &&
+                       incoming().followerUid == request.auth.uid &&
+                       incoming().targetUid is string && incoming().targetUid != request.auth.uid &&
+                       incoming().status in ['accepted', 'pending'];
+      allow update: if isApprovedUser() && !isBanned() &&
+                       existing().targetUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       incoming().status in ['accepted', 'pending'];
+      allow delete: if isApprovedUser() && (
+        existing().followerUid == request.auth.uid ||
+        existing().targetUid == request.auth.uid
+      );
+    }
+
+    // --- Social Stories (24h ephemeral stories with reactions & viewer list) ---
+    match /social_stories/{storyId} {
+      allow get, list: if isApprovedUser() && (
+        existing().visibility == 'public' ||
+        existing().authorId == request.auth.uid ||
+        isAdmin() ||
+        (existing().visibility == 'followers' && isAcceptedFollower(existing().authorId))
+      );
+      allow create: if isApprovedUser() && !isBanned() &&
+                       isValidId(storyId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().visibility in ['public', 'followers', 'private'] &&
+                       incoming().caption is string && incoming().caption.size() <= 500 &&
+                       (!('mediaBase64' in incoming()) || (incoming().mediaBase64 is string && incoming().mediaBase64.size() <= 460000)) &&
+                       (!incoming().get('authorVerified', false) || isVerifiedUser(request.auth.uid)) &&
+                       incoming().expiresAt is timestamp;
+      allow update: if isApprovedUser() && !isBanned() && (
+                       (existing().authorId == request.auth.uid && incoming().authorId == existing().authorId) ||
+                       (
+                         (existing().visibility == 'public' || isAdmin() || (existing().visibility == 'followers' && isAcceptedFollower(existing().authorId))) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds', 'reactions'])
+                       )
+                     );
+      allow delete: if isApprovedUser() && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    // --- Social Reels (short-form reel cards + metadata + compressed preview thumbnail) ---
+    match /social_reels/{reelId} {
+      allow get, list: if isApprovedUser() && (
+        existing().visibility == 'public' ||
+        existing().authorId == request.auth.uid ||
+        isAdmin() ||
+        (existing().visibility == 'followers' && isAcceptedFollower(existing().authorId))
+      );
+      allow create: if isApprovedUser() && !isBanned() &&
+                       isValidId(reelId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().visibility in ['public', 'followers', 'private'] &&
+                       incoming().caption is string && incoming().caption.size() <= 2000 &&
+                       (!('thumbnailBase64' in incoming()) || (incoming().thumbnailBase64 is string && incoming().thumbnailBase64.size() <= 460000)) &&
+                       (!incoming().get('authorVerified', false) || isVerifiedUser(request.auth.uid));
+      allow update: if isApprovedUser() && !isBanned() && (
+                       (
+                         existing().authorId == request.auth.uid &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'visibility', 'hashtags', 'mentions', 'musicLabel', 'effectLabel', 'updatedAt'])
+                       ) || (
+                         (existing().visibility == 'public' || existing().authorId == request.auth.uid || isAdmin() || (existing().visibility == 'followers' && isAcceptedFollower(existing().authorId))) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount']) &&
+                         incoming().viewsCount is int &&
+                         incoming().viewsCount == existing().get('viewsCount', 0) + 1
+                       )
+                     );
+      allow delete: if isApprovedUser() && (existing().authorId == request.auth.uid || isAdmin());
+
+      match /likes/{likeUid} {
+        allow get, list: if isApprovedUser();
+        allow create, update, delete: if isApprovedUser() && !isBanned() && likeUid == request.auth.uid;
+      }
+
+      match /comments/{commentId} {
+        allow get, list: if isApprovedUser();
+        allow create: if isApprovedUser() && !isBanned() &&
+                         isValidId(commentId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1500 &&
+                         (!incoming().get('authorVerified', false) || isVerifiedUser(request.auth.uid));
+        allow update: if false;
+        allow delete: if isAdmin() || (isApprovedUser() && existing().authorId == request.auth.uid);
+      }
+    }
+
+    // --- Synced Projects Index (Owner & Platform Owner read-only; Moderators denied) ---
+    match /user_projects_index/{projectId} {
+      allow get, list: if isPlatformOwner() || (isApprovedUser() && existing().ownerUid == request.auth.uid);
+      allow create, update: if isApprovedUser() && !isBanned() &&
+                               isValidId(projectId) &&
+                               incoming().ownerUid == request.auth.uid;
+      allow delete: if isApprovedUser() && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- Temporary Single-Use Website-Linking Codes (Keyed by SHA-256 Hash Only) ---
+    match /web_link_codes/{codeHash} {
+      allow get: if isApprovedUser() && isValidSha256(codeHash) && resource != null && (
+        existing().ownerUid == request.auth.uid ||
+        existing().get('claimedByUid', '') == request.auth.uid ||
+        (existing().status == 'pending' && existing().expiresAt > request.time)
+      );
+      allow list: if isApprovedUser() &&
+                     existing().ownerUid == request.auth.uid &&
+                     request.query.limit <= 20;
+      allow create: if isApprovedUser() && !isBanned() &&
+                       isValidSha256(codeHash) &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerDisplayName', 'codeHash', 'status', 'requiresConsent', 'createdAt', 'expiresAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerDisplayName', 'ownerPhotoUrl', 'codeHash', 'status', 'requiresConsent', 'createdAt', 'expiresAt', 'updatedAt']) &&
+                       isValidWebLinkCode(incoming(), codeHash) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt <= request.time + duration.value(15, 'm');
+      allow update: if isApprovedUser() && !isBanned() &&
+                       isValidSha256(codeHash) &&
+                       isValidWebLinkCode(incoming(), codeHash) &&
+                       !(existing().status in ['consumed', 'revoked']) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().codeHash == existing().codeHash &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       incoming().ownerDisplayName == existing().ownerDisplayName &&
+                       incoming().get('ownerPhotoUrl', null) == existing().get('ownerPhotoUrl', null) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerDisplayName', 'ownerPhotoUrl', 'codeHash', 'status', 'requiresConsent', 'createdAt', 'expiresAt', 'updatedAt', 'claimedByUid', 'claimedDisplayName', 'claimedDeviceLabel', 'consumedAt']) && (
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().status == 'revoked' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) || (
+                           existing().ownerUid == request.auth.uid &&
+                           existing().status == 'pending' &&
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'consumed' &&
+                           incoming().claimedByUid == request.auth.uid &&
+                           incoming().consumedAt is timestamp &&
+                           incoming().consumedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedDisplayName', 'claimedDeviceLabel', 'consumedAt', 'updatedAt'])
+                         ) || (
+                           existing().ownerUid != request.auth.uid &&
+                           existing().status == 'pending' &&
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'awaiting_consent' &&
+                           incoming().requiresConsent == true &&
+                           incoming().claimedByUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'requiresConsent', 'claimedByUid', 'claimedDisplayName', 'claimedDeviceLabel', 'updatedAt'])
+                         ) || (
+                           existing().ownerUid == request.auth.uid &&
+                           existing().status == 'awaiting_consent' &&
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'consumed' &&
+                           incoming().claimedByUid == existing().claimedByUid &&
+                           incoming().get('claimedDisplayName', null) == existing().get('claimedDisplayName', null) &&
+                           incoming().get('claimedDeviceLabel', null) == existing().get('claimedDeviceLabel', null) &&
+                           incoming().consumedAt is timestamp &&
+                           incoming().consumedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'consumedAt', 'updatedAt'])
+                         )
+                       );
+      allow delete: if false;
+    }
+
+    // --- Admin Login Approval Gate (Primary Developer Only Review; No Delete/Bypass) ---
+    match /login_requests/{userId} {
+      allow get: if isValidId(userId) && (isPlatformOwner() || (isSignedIn() && request.auth.uid == userId));
+      allow list: if isPlatformOwner() && request.query.limit <= 200;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       'email' in request.auth.token &&
+                       request.auth.token.email is string &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'emailVerified', 'status', 'requestedAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'emailVerified', 'photoUrl', 'deviceInfo', 'status', 'requestedAt', 'updatedAt']) &&
+                       incoming().status == 'pending' &&
+                       incoming().email == request.auth.token.email.lower() &&
+                       (!incoming().emailVerified || request.auth.token.email_verified == true) &&
+                       isValidLoginRequest(incoming(), userId);
+
+      allow update: if isPlatformOwner() &&
+                       isValidId(userId) &&
+                       isValidLoginRequest(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().email == existing().email &&
+                       incoming().requestedAt == existing().requestedAt &&
+                       incoming().status in ['approved', 'rejected', 'revoked'] &&
+                       incoming().reviewedBy == request.auth.uid &&
+                       incoming().reviewedAt is timestamp && incoming().reviewedAt <= request.time &&
+                       (incoming().status != 'revoked' || ('revokedAt' in incoming() && incoming().revokedAt is timestamp && incoming().revokedAt <= request.time)) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByEmail', 'reviewedAt', 'revokedAt', 'decisionNote', 'decisionCount', 'updatedAt']);
+
+      allow delete: if false;
+
+      match /history/{eventId} {
+        allow get: if isPlatformOwner() && isValidId(userId) && isValidId(eventId);
+        allow list: if isPlatformOwner() && isValidId(userId) && request.query.limit <= 100;
+        allow create: if isPlatformOwner() &&
+                         isValidId(userId) &&
+                         isValidId(eventId) &&
+                         incoming().keys().hasAll(['action', 'status', 'actorUid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['action', 'status', 'previousStatus', 'actorUid', 'actorEmail', 'note', 'createdAt']) &&
+                         isValidLoginApprovalHistoryEvent(incoming());
+        allow update, delete: if false;
+      }
     }
   }
 }
